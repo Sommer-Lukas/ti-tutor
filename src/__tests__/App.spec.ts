@@ -26,7 +26,7 @@ describe('App Component', () => {
   let wrapper: ReturnType<typeof mount>
 
   const SidebarStub = defineComponent({
-    name: 'Sidebar',
+    name: 'AppSidebar',
     props: ['isOpen'],
     emits: ['update:isOpen'],
     template: '<aside data-test="sidebar"></aside>',
@@ -61,7 +61,7 @@ describe('App Component', () => {
     mount(App, {
       global: {
         stubs: {
-          Sidebar: SidebarStub,
+          AppSidebar: SidebarStub,
           EditorCanvas: EditorCanvasStub,
           TestPanel: TestPanelStub,
           SimulationStepBar: SimulationStepBarStub,

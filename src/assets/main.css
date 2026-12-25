@@ -3,66 +3,149 @@
 @tailwind utilities;
 
 @layer base {
+  /*
+   * --background is the canvas, --card every panel on top of it, --accent the
+   * tint of selected or hovered items. Success, warning and destructive are
+   * reserved for results and validation.
+   */
   :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 3.9%;
+    --background: 220 20% 98%;
+    --grid: 220 12% 80%;
+    --foreground: 224 22% 14%;
     --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
+    --card-foreground: 224 22% 14%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
-    --primary: 240 5.9% 10%;
-    --primary-foreground: 0 0% 98%;
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
-    --ring: 240 10% 3.9%;
-    --chart-1: 12 76% 61%;
-    --chart-2: 173 58% 39%;
-    --chart-3: 197 37% 24%;
-    --chart-4: 43 74% 66%;
-    --chart-5: 27 87% 67%;
+    --popover-foreground: 224 22% 14%;
+    --primary: 224 68% 48%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 16% 95%;
+    --secondary-foreground: 224 22% 14%;
+    --muted: 220 16% 95%;
+    --muted-foreground: 220 10% 39%;
+    --accent: 224 78% 95%;
+    --accent-foreground: 224 68% 36%;
+    --success: 154 64% 27%;
+    --warning: 30 92% 33%;
+    --destructive: 0 66% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 14% 88%;
+    --input: 220 12% 76%;
+    --ring: 224 68% 48%;
     --radius: 0.5rem;
+    color-scheme: light;
   }
   .dark {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 240 10% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 240 10% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 240 5.9% 10%;
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 240 3.7% 15.9%;
-    --muted-foreground: 240 5% 64.9%;
-    --accent: 240 3.7% 15.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
-    --ring: 240 4.9% 83.9%;
-    --chart-1: 220 70% 50%;
-    --chart-2: 160 60% 45%;
-    --chart-3: 30 80% 55%;
-    --chart-4: 280 65% 60%;
-    --chart-5: 340 75% 55%;
+    --background: 222 14% 9%;
+    --grid: 222 9% 26%;
+    --foreground: 220 16% 92%;
+    --card: 222 13% 13%;
+    --card-foreground: 220 16% 92%;
+    --popover: 222 13% 13%;
+    --popover-foreground: 220 16% 92%;
+    --primary: 222 90% 72%;
+    --primary-foreground: 222 45% 11%;
+    --secondary: 222 11% 18%;
+    --secondary-foreground: 220 16% 92%;
+    --muted: 222 11% 18%;
+    --muted-foreground: 220 9% 67%;
+    --accent: 223 36% 21%;
+    --accent-foreground: 222 92% 82%;
+    --success: 152 48% 60%;
+    --warning: 38 84% 62%;
+    --destructive: 0 82% 72%;
+    --destructive-foreground: 0 40% 11%;
+    --border: 222 10% 23%;
+    --input: 222 9% 38%;
+    --ring: 222 90% 72%;
+    color-scheme: dark;
   }
-}
 
-@layer base {
   * {
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground transition-colors duration-300;
+    @apply bg-background text-foreground;
+  }
+  ::selection {
+    background: hsl(var(--primary) / 0.25);
+  }
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 1px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md px-3.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45;
+  }
+  .btn svg {
+    @apply h-4 w-4 shrink-0;
+  }
+  .btn-primary {
+    @apply bg-primary text-primary-foreground enabled:hover:bg-primary/90;
+  }
+  .btn-outline {
+    @apply border border-input bg-card enabled:hover:bg-muted;
+  }
+  .btn-ghost {
+    @apply enabled:hover:bg-muted;
+  }
+  .btn-danger {
+    @apply bg-destructive text-destructive-foreground enabled:hover:bg-destructive/90;
+  }
+
+  .icon-btn {
+    @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors enabled:hover:bg-muted enabled:hover:text-foreground disabled:opacity-40;
+  }
+  .icon-btn svg {
+    @apply h-4 w-4;
+  }
+
+  .field {
+    @apply rounded-md border border-input bg-card px-2.5 text-sm text-foreground placeholder:text-muted-foreground disabled:opacity-60;
+  }
+  .field[readonly] {
+    @apply border-transparent bg-transparent px-0;
+  }
+  .field:focus-visible {
+    outline-offset: -1px;
+  }
+
+  /* Controls floating above the canvas */
+  .floating {
+    @apply flex items-center gap-0.5 rounded-lg border bg-card p-1;
+    box-shadow: 0 4px 14px -4px hsl(224 30% 10% / 0.18);
+  }
+  .tool {
+    @apply inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm transition-colors enabled:hover:bg-muted disabled:opacity-35;
+  }
+  .tool svg {
+    @apply h-4 w-4 shrink-0;
+  }
+  .tool.is-on {
+    @apply bg-accent text-accent-foreground;
+  }
+  .tool.is-danger {
+    @apply enabled:hover:bg-destructive/10 enabled:hover:text-destructive;
+  }
+  .divider {
+    @apply mx-1 h-5 w-px bg-border;
+  }
+
+  .symbol {
+    @apply rounded bg-muted px-1.5 py-0.5 font-mono text-[0.8125rem];
+  }
+  kbd {
+    @apply rounded border border-input bg-card px-1.5 py-0.5 font-sans text-xs text-muted-foreground;
   }
 }

@@ -19,6 +19,7 @@ import type { AutomatonProject } from './automaton'
 import type { AutomatonType, TMHeadEnd } from './automatonTypes'
 import { AUTOMATON_TYPES } from './automatonTypes'
 import { AutomatonValidator } from './automatonValidator'
+import { parseProjectFile } from './projectFile'
 import { exerciseModeActive, exerciseBrowsing, exerciseProject } from './exerciseStore'
 
 // ---------------------------------------------------------------------------
@@ -495,29 +496,24 @@ export function exportProject(projectId: string): string {
   )
 }
 
-/** Imports a project from a JSON string, assigning fresh IDs. */
+/**
+ * Imports a project from a JSON string, assigning fresh IDs.
+ * Throws with a message for the user if the file is unusable.
+ */
 export function importProject(jsonString: string): AutomatonProject {
-  const data = JSON.parse(jsonString)
+  const file = parseProjectFile(jsonString)
 
   const importedProject: AutomatonProject = {
-    ...data.project,
+    ...file.project,
     id: crypto.randomUUID(), // New ID to avoid conflicts
     createdAt: new Date(),
     updatedAt: new Date(),
   }
 
   projects.value.push(importedProject)
-
-  // Import test cases
-  if (data.testCases) {
-    data.testCases.forEach((tc: TestCase) => {
-      testCases.value.push({
-        ...tc,
-        id: crypto.randomUUID(),
-        projectId: importedProject.id,
-      })
-    })
-  }
+  file.testCases.forEach((tc) => {
+    testCases.value.push({ ...tc, id: crypto.randomUUID(), projectId: importedProject.id })
+  })
 
   // Force reactivity update
   projectSwitchCounter.value++

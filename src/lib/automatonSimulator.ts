@@ -28,6 +28,7 @@ export interface SimulationStep {
   remainingInput: string
   consumedInput: string
   transition?: {
+    id: string
     from: string
     to: string
     symbol: string
@@ -235,6 +236,7 @@ export class AutomatonSimulator {
         remainingInput,
         consumedInput,
         transition: {
+          id: transition.id,
           from: transition.from,
           to: transition.to,
           symbol: transition.symbol,
@@ -510,6 +512,7 @@ export class AutomatonSimulator {
         remainingInput,
         consumedInput,
         transition: {
+          id: transition.id,
           from: transition.from,
           to: transition.to,
           symbol: `(${inputSymbol},${stackTopSymbol})/${stackPushSymbols || 'ε'}`,
@@ -730,6 +733,7 @@ export class AutomatonSimulator {
         remainingInput: '',
         consumedInput: consumedInput,
         transition: {
+          id: transition.id,
           from: transition.from,
           to: transition.to,
           symbol: this.normalizeBLANK(readSymbol),

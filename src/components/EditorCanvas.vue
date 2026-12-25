@@ -1,1473 +1,1486 @@
 <!--
-  EditorCanvas.vue — Cytoscape.js-powered graph editor for automata.
+  EditorCanvas.vue — Graph editor for automata, rendered with Cytoscape.js.
 
-  Renders the visual automaton graph (nodes = states, edges = transitions)
-  and provides the full interactive editing UI including:
-   - Double-click canvas to add state; double-click node to toggle final.
-   - Right-click node → click target to create transition.
-   - Keyboard input to set edge labels (DFA/NFA: single char, PDA: compact
-     notation, TM: c/A three-char auto-commit).
-   - Toolbar for add / start / final / connect / delete.
-   - Multi-select via box selection or SHIFT+click with group dragging.
-   - Node label editing by selecting a node and typing.
-   - Simulation highlighting (locked, current state glows green).
+  Interaction:
+   - Double-click the canvas to add a state, double-click a state to toggle
+     its final flag.
+   - Drag from the rim of a state to another state (or back) to create a
+     transition; right-click or the toolbar button followed by a click works too.
+   - Drag a line to bend it, a loop to resize / rotate it, the start arrow to
+     move it around its state.
+   - Labels are edited in the field next to the selected element.
+   - Multi-select via Shift+drag or Shift+click, moves as a group.
+   - Locked with highlighted states while a simulation is running.
 -->
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch, computed } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import cytoscape from 'cytoscape'
-import type { Core } from 'cytoscape'
-import { Plus, Flag, CircleDot, ArrowRightCircle, Trash2, Lock, Settings } from 'lucide-vue-next'
-import { currentProject, validationResult } from '@/lib/automatonStore'
-import { formatTransitionLabel, requiresModalEditor } from '@/lib/automatonTypes'
-import type { Transition } from '@/lib/automaton'
+import type { Core, EdgeSingular, EventObject } from 'cytoscape'
 import {
-  renameState,
-  canAcceptRenameInput,
-  startRename,
-  appendCharacter,
-  removeLastCharacter,
-  cancelRename,
-} from '@/lib/renameMode'
+  CircleDot,
+  Maximize,
+  Minus,
+  MoveRight,
+  Plus,
+  Redo2,
+  RotateCcw,
+  SlidersHorizontal,
+  Spline,
+  Trash2,
+  Undo2,
+} from 'lucide-vue-next'
+import { currentProject, validationResult } from '@/lib/automatonStore'
+import { formatTransitionLabel } from '@/lib/automatonTypes'
+import type { State, Transition } from '@/lib/automaton'
+import type { Move } from '@/lib/run'
+import {
+  alongPath,
+  angleBetween,
+  bendCurve,
+  defaultCurve,
+  defaultLoop,
+  dragLoop,
+  loopSweep,
+  NODE_RADIUS,
+  normalizeAngle,
+  pointAt,
+  samplePath,
+  snapAngle,
+  START_ANGLE,
+} from '@/lib/edgeGeometry'
+import type { Point } from '@/lib/edgeGeometry'
+import {
+  canRedo,
+  canUndo,
+  endGroup,
+  record,
+  redo,
+  replaceAll,
+  resetHistory,
+  undo,
+} from '@/lib/history'
+import { applyTMAction, parsePDA, parseTM, toNotation } from '@/lib/transitionNotation'
+import type { PDAFields } from '@/lib/transitionNotation'
+import { isDark } from '@/lib/darkMode'
 import PDATransitionEditor from './PDATransitionEditor.vue'
 import TMTransitionEditor from './TMTransitionEditor.vue'
 
-import { isDark } from '@/lib/darkMode'
-
-// ---------------------------------------------------------------------------
-// Props
-// ---------------------------------------------------------------------------
-
 const props = defineProps<{
-  /** ID of the state highlighted during single-step simulation. */
-  currentSimulationState?: string | null
+  /** State(s) highlighted during a simulation. */
+  currentSimulationState?: string[] | null
+  /** Whether those states decide the result, once it is known. */
+  outcome?: 'accepted' | 'rejected' | null
+  /** Transitions just taken or being taken. */
+  moves?: Move[]
+  /** How far the tokens have travelled along `moves` (0 to 1); null while resting. */
+  progress?: number | null
   /** When true the canvas is locked (no editing, no dragging). */
   isSimulating?: boolean
+  /** States an explanation refers to. */
+  highlightedStates?: string[]
 }>()
 
-/** Derived locked flag for guard clauses. */
-const isLocked = computed(() => props.isSimulating || false)
+const isLocked = computed(() => props.isSimulating ?? false)
+const type = computed(() => currentProject.value.type)
+
+const START_PREFIX = '__start_'
+const START_EDGE_PREFIX = '__start_edge_'
+const START_ARROW_LENGTH = 48
+/** Distance band around a state's border from which a transition can be pulled. */
+const RIM_INNER = NODE_RADIUS - 5
+const RIM_OUTER = NODE_RADIUS + 13
+const GRID = 24
 
 // ---------------------------------------------------------------------------
-// Canvas & modal editor state
+// Local state
 // ---------------------------------------------------------------------------
 
-/** Incremented to force a full canvas re-mount after project switches. */
-const canvasKey = ref(0)
-
-// -- PDA transition editor -------------------------------------------------
-const pdaEditorVisible = ref(false)
-const editingTransition = ref<Transition | null>(null)
-const pdaInputBuffer = ref('')
-
-// -- TM transition editor --------------------------------------------------
-const tmEditorVisible = ref(false)
-const tmInputBuffer = ref('')
-
-/**
- * Destroy and re-initialise Cytoscape when the active project changes.
- * All local selection / connection state is reset too.
- */
-watch(
-  () => currentProject.value.id,
-  (newId, oldId) => {
-    if (newId !== oldId) {
-      console.log('Project switched:', oldId, '->', newId)
-      canvasKey.value++
-
-      if (cy) {
-        cy.destroy()
-        cy = null
-      }
-
-      selectedNodeIds.value.clear()
-      selectedEdgeId.value = null
-      sourceNodeForEdge.value = null
-      pdaEditorVisible.value = false
-      editingTransition.value = null
-      pdaInputBuffer.value = ''
-      // Reset TM state on project switch
-      tmEditorVisible.value = false
-      tmInputBuffer.value = ''
-
-      setTimeout(() => {
-        initializeCytoscape()
-      }, 0)
-    }
-  },
-)
-
-// ---------------------------------------------------------------------------
-// Cytoscape instance & local selection state
-// ---------------------------------------------------------------------------
-
-const _nodeIdCounter = 1
-let edgeIdCounter = 0
-
-/** Compute the next safe edge counter from existing transition IDs. */
-const syncEdgeIdCounter = () => {
-  const existing = currentProject.value.transitions
-    .map((t) => {
-      const m = t.id.match(/^e(\d+)$/)
-      return m && m[1] != null ? parseInt(m[1], 10) : -1
-    })
-    .filter((n) => n >= 0)
-  edgeIdCounter = existing.length > 0 ? Math.max(...existing) + 1 : 0
-}
-
+const wrapper = ref<HTMLElement | null>(null)
 const cyContainer = ref<HTMLElement | null>(null)
 let cy: Core | null = null
 
-/** Set of currently selected node IDs (supports multi-select). */
 const selectedNodeIds = ref<Set<string>>(new Set())
-/** ID of the currently selected edge (at most one). */
 const selectedEdgeId = ref<string | null>(null)
-/** Source node when the user is creating a new transition (click target to finish). */
-const sourceNodeForEdge = ref<string | null>(null)
 
-// -- Multi-drag bookkeeping ------------------------------------------------
-let isDragging = false
-const dragStartPositions: Map<string, { x: number; y: number }> = new Map()
+/** Active while a transition is being created; `source` is null until picked. */
+const connection = ref<{ source: string | null; target: string | null; cursor: Point | null } | null>(
+  null,
+)
+/** Hides the floating bar while something is being dragged. */
+const isDragging = ref(false)
+const viewport = ref({ zoom: 1, x: 0, y: 0 })
 
-// ---------------------------------------------------------------------------
-// Simulation-state watchers
-// ---------------------------------------------------------------------------
-
-/** Re-paint node & edge styles whenever the highlighted state changes. */
-watch(
-  () => props.currentSimulationState,
-  () => {
-    updateAllStyles()
-  },
+const selectedState = computed<State | null>(() => {
+  if (selectedNodeIds.value.size !== 1) return null
+  const [id] = selectedNodeIds.value
+  return currentProject.value.states.find((s) => s.id === id) ?? null
+})
+const selectedStates = computed(() =>
+  currentProject.value.states.filter((s) => selectedNodeIds.value.has(s.id)),
+)
+const selectedTransition = computed<Transition | null>(
+  () => currentProject.value.transitions.find((t) => t.id === selectedEdgeId.value) ?? null,
+)
+const hasCustomShape = computed(
+  () => !!(selectedTransition.value?.curve || selectedTransition.value?.loop),
 )
 
-watch(isDark, () => {
-  if (cy) {
-    const nodeBgColor = isDark.value ? '#27272a' : '#fff'
-    const nodeBorderColor = isDark.value ? '#e4e4e7' : '#000'
-    const edgeColor = isDark.value ? '#e4e4e7' : '#000'
-    const labelColor = isDark.value ? '#e4e4e7' : '#000'
-    const textBgColor = isDark.value ? '#27272a' : '#fff'
-
-    cy.style([
-      {
-        selector: 'node',
-        style: {
-          'background-color': nodeBgColor,
-          'border-width': 2,
-          'border-color': nodeBorderColor,
-          color: labelColor,
-          label: 'data(label)',
-          width: 56,
-          height: 56,
-          'text-valign': 'center',
-          'text-halign': 'center',
-          'font-size': 12,
-          'font-family': 'monospace',
-          'font-weight': 'bold',
-        },
-      },
-      {
-        selector: 'node[?isStartMarker]',
-        style: {
-          width: 1,
-          height: 1,
-          'background-color': edgeColor,
-          'border-width': 0,
-          label: '',
-        },
-      },
-      {
-        selector: 'edge',
-        style: {
-          width: 2,
-          'line-color': edgeColor,
-          'target-arrow-color': edgeColor,
-          'target-arrow-shape': 'triangle',
-          'curve-style': 'bezier',
-          label: 'data(label)',
-          color: labelColor,
-          'font-size': 14,
-          'text-background-opacity': 1,
-          'text-background-color': textBgColor,
-          'text-background-padding': '3px',
-        },
-      },
-      {
-        selector: 'edge[?isStartEdge]',
-        style: {
-          width: 2.5,
-          'line-color': edgeColor,
-          'target-arrow-color': edgeColor,
-          'target-arrow-shape': 'triangle',
-          'curve-style': 'straight',
-          label: '',
-        },
-      },
-    ])
-    
-    // Update individual state colors (especially required for error/warning highlights matching dark mode)
-    updateAllStyles()
-  }
-})
-
-/**
- * When simulation starts: deselect everything, lock nodes, disable box-select.
- * When simulation ends: restore interactivity.
- */
-watch(
-  () => props.isSimulating,
-  (newVal) => {
-    if (newVal) {
-      selectedNodeIds.value.clear()
-      selectedEdgeId.value = null
-      sourceNodeForEdge.value = null
-      pdaEditorVisible.value = false
-      editingTransition.value = null
-      pdaInputBuffer.value = ''
-      // Reset TM editor state
-      tmEditorVisible.value = false
-      tmInputBuffer.value = ''
-
-      if (cy) {
-        cy.nodes().forEach((node) => {
-          if (!node.id().startsWith('__start_')) {
-            node.ungrabify()
-          }
-        })
-        cy.boxSelectionEnabled(false)
-      }
-    } else {
-      if (cy) {
-        cy.nodes().forEach((node) => {
-          if (!node.id().startsWith('__start_')) {
-            node.grabify()
-          }
-        })
-        cy.boxSelectionEnabled(true)
-      }
-    }
-    updateAllStyles()
-  },
-)
-
-// Reset PDA/TM input buffers whenever a different edge is selected.
-watch(selectedEdgeId, () => {
-  pdaInputBuffer.value = ''
-  tmInputBuffer.value = ''
-})
+const findState = (id: string) => currentProject.value.states.find((s) => s.id === id)
+const touch = () => {
+  currentProject.value.updatedAt = new Date()
+}
+/** Records an undo step, applies the change and redraws. */
+const change = (mutate: () => void, group: string | null = null) => {
+  record(currentProject.value, group)
+  mutate()
+  touch()
+  syncToCytoscape()
+}
 
 // ---------------------------------------------------------------------------
-// Style management
+// Selection
 // ---------------------------------------------------------------------------
 
-/**
- * Recompute visual styles for every node based on selection, validation
- * errors/warnings, and simulation highlighting.
- */
-const updateNodeStyles = () => {
-  if (!cy) return
+const clearSelection = () => {
+  selectedNodeIds.value = new Set()
+  selectedEdgeId.value = null
+  connection.value = null
+  endGroup()
+  refresh()
+}
 
-  cy.nodes().forEach((node) => {
-    const nodeId = node.id()
-    if (nodeId.startsWith('__start_')) return
+const selectNodes = (ids: string[]) => {
+  selectedNodeIds.value = new Set(ids)
+  selectedEdgeId.value = null
+  endGroup()
+  refresh()
+}
 
-    const state = currentProject.value.states.find((s) => s.id === nodeId)
-    if (!state) return
+const selectEdge = (id: string) => {
+  selectedNodeIds.value = new Set()
+  selectedEdgeId.value = id
+  endGroup()
+  refresh()
+  focusLabelField()
+}
 
-    const isSelected = selectedNodeIds.value.has(nodeId)
-    const isConnecting = sourceNodeForEdge.value === nodeId
-    const isSimulating = props.currentSimulationState === nodeId
+const toggleNode = (id: string) => {
+  const ids = new Set(selectedNodeIds.value)
+  if (!ids.delete(id)) ids.add(id)
+  selectNodes([...ids])
+}
 
-    const hasError = validationResult.value.errors.some((e) => e.affectedElements.includes(nodeId))
-    const hasWarning = validationResult.value.warnings.some((w) =>
-      w.affectedElements.includes(nodeId),
+// ---------------------------------------------------------------------------
+// Editing actions
+// ---------------------------------------------------------------------------
+
+const nextNumber = (ids: string[], pattern: RegExp): number =>
+  Math.max(-1, ...ids.map((id) => parseInt(id.match(pattern)?.[1] ?? '-1', 10))) + 1
+
+const addState = (position: Point) => {
+  const { states } = currentProject.value
+  const id = `q${nextNumber(
+    states.map((s) => s.id),
+    /^q(\d+)$/,
+  )}`
+  change(() =>
+    states.push({ id, label: id, isStart: states.length === 0, isFinal: false, position }),
+  )
+  selectNodes([id])
+}
+
+/** Toolbar variant: places the state on a free spot near the visible centre. */
+const addStateInView = () => {
+  if (!cy || isLocked.value) return
+  const { x1, y1, w, h } = cy.extent()
+  const center = { x: x1 + w / 2, y: y1 + h / 2 }
+  const isFree = (p: Point) =>
+    currentProject.value.states.every(
+      (s) => Math.hypot(s.position.x - p.x, s.position.y - p.y) > NODE_RADIUS * 3,
     )
-
-    let borderColor = isDark.value ? '#e4e4e7' : '#000'
-    let bgColor = isDark.value ? '#27272a' : '#fff'
-    let borderWidth = state.isFinal ? 6 : 2
-
-    if (hasError) {
-      borderColor = '#dc2626'
-      bgColor = isDark.value ? '#450a0a' : '#fee2e2'
-    } else if (hasWarning) {
-      borderColor = '#f59e0b'
-      bgColor = isDark.value ? '#451a03' : '#fef3c7'
-    }
-
-    if (isSimulating) {
-      borderColor = '#10b981'
-      bgColor = isDark.value ? '#064e3b' : '#d1fae5'
-      borderWidth = 8
-    } else if (isSelected) {
-      borderColor = '#3b82f6'
-      borderWidth = state.isFinal ? 10 : 6
-      if (!hasError && !hasWarning) {
-        bgColor = isDark.value ? '#1e3a8a' : '#dbeafe'
-      }
-    } else if (isConnecting) {
-      borderColor = '#06b6d4'
-      if (!hasError && !hasWarning) {
-        bgColor = isDark.value ? '#164e63' : '#cffafe'
-      }
-    }
-
-
-    node.style({
-      'background-color': bgColor,
-      'border-color': borderColor,
-      'border-width': borderWidth,
-      'border-style': state.isFinal ? 'double' : 'solid',
-      opacity: props.isSimulating && !isSimulating ? 0.4 : 1,
-    })
-  })
-}
-
-/**
- * Recompute visual styles for every edge based on selection and validation
- * errors.  Edges dim during simulation.
- */
-const updateEdgeStyles = () => {
-  if (!cy) return
-
-  cy.edges().forEach((edge) => {
-    const edgeId = edge.id()
-    if (edgeId.startsWith('__start_edge_')) return
-
-    const isSelected = selectedEdgeId.value === edgeId
-    const hasError = validationResult.value.errors.some((e) => e.affectedElements.includes(edgeId))
-
-    const color = hasError ? '#dc2626' : isSelected ? '#3b82f6' : (isDark.value ? '#e4e4e7' : '#000')
-
-    edge.style({
-      'line-color': color,
-      'target-arrow-color': color,
-      width: isSelected ? 4 : hasError ? 3 : 2,
-      color: color,
-      'font-weight': isSelected ? 'bold' : 'normal',
-      opacity: props.isSimulating ? 0.5 : 1,
-    })
-  })
-}
-
-/** Convenience wrapper to refresh all node + edge styles. */
-const updateAllStyles = () => {
-  updateNodeStyles()
-  updateEdgeStyles()
-}
-
-/** Builds the edge label string appropriate for the current automaton type. */
-const getEdgeLabel = (transition: Transition): string => {
-  if (currentProject.value.type === 'TM') {
-    const read = transition.symbol || '?'
-    const action = transition.tmWrite ?? transition.tmMove ?? '?'
-    return `${read}/${action}`
+  let position = center
+  for (let i = 0; !isFree(position) && i < 200; i++) {
+    position = pointAt(center, i * 40, 40 + i * 8)
   }
-  return formatTransitionLabel(currentProject.value.type, {
-    symbol: transition.symbol,
-    input: transition.pdaInput,
-    stackTop: transition.pdaStackTop,
-    stackPush: transition.pdaStackPush,
-  })
+  addState({ x: Math.round(position.x), y: Math.round(position.y) })
 }
 
-// ---------------------------------------------------------------------------
-// Node / edge CRUD actions
-// ---------------------------------------------------------------------------
-
-/** Adds a new state node with an auto-incremented ID (q0, q1, …). */
-const addNode = () => {
-  if (isLocked.value) return
-
-  const existingNumbers = currentProject.value.states
-    .map((s) => {
-      const match = s.id.match(/^q(\d+)$/)
-      return match?.[1] ? parseInt(match[1]) : -1
-    })
-    .filter((n) => n >= 0)
-
-  const maxNumber = existingNumbers.length > 0 ? Math.max(...existingNumbers) : -1
-  const nextNumber = maxNumber + 1
-
-  const id = `q${nextNumber}`
-  currentProject.value.states.push({
-    id,
-    label: id,
-    isStart: false,
-    isFinal: false,
-    position: { x: 150 + Math.random() * 300, y: 100 + Math.random() * 200 },
-  })
-  currentProject.value.updatedAt = new Date()
-  syncToCytoscape()
+const addTransition = (from: string, to: string) => {
+  const { transitions } = currentProject.value
+  const id = `e${nextNumber(
+    transitions.map((t) => t.id),
+    /^e(\d+)$/,
+  )}`
+  change(() =>
+    transitions.push({
+      id,
+      from,
+      to,
+      symbol: '',
+      pdaInput: '',
+      pdaStackTop: '',
+      pdaStackPush: '',
+    }),
+  )
+  connection.value = null
+  selectEdge(id)
 }
 
-/** Toggles the “final state” flag on all currently selected nodes. */
-const toggleFinalState = () => {
-  if (isLocked.value || selectedNodeIds.value.size === 0) return
-
-  selectedNodeIds.value.forEach((nodeId) => {
-    const state = currentProject.value.states.find((s) => s.id === nodeId)
-    if (state) state.isFinal = !state.isFinal
-  })
-  currentProject.value.updatedAt = new Date()
-  updateAllStyles()
+const toggleFinal = () => {
+  if (isLocked.value || !selectedStates.value.length) return
+  change(() => selectedStates.value.forEach((s) => (s.isFinal = !s.isFinal)))
 }
 
-/** Toggles the “start state” flag on all currently selected nodes. */
-const setStartState = () => {
-  if (isLocked.value || selectedNodeIds.value.size === 0) return
-
-  selectedNodeIds.value.forEach((nodeId) => {
-    const state = currentProject.value.states.find((s) => s.id === nodeId)
-    if (state) state.isStart = !state.isStart
-  })
-  currentProject.value.updatedAt = new Date()
-  syncToCytoscape()
+const toggleStart = () => {
+  if (isLocked.value || !selectedStates.value.length) return
+  change(() => selectedStates.value.forEach((s) => (s.isStart = !s.isStart)))
 }
 
-/** Deletes all selected nodes (and their incident edges) or the selected edge. */
 const deleteSelected = () => {
-  if (isLocked.value) return
-
-  if (selectedNodeIds.value.size > 0) {
-    selectedNodeIds.value.forEach((nodeId) => {
-      currentProject.value.states = currentProject.value.states.filter((s) => s.id !== nodeId)
-      currentProject.value.transitions = currentProject.value.transitions.filter(
-        (t) => t.from !== nodeId && t.to !== nodeId,
-      )
-    })
-    selectedNodeIds.value.clear()
-  }
-
-  if (selectedEdgeId.value) {
-    currentProject.value.transitions = currentProject.value.transitions.filter(
-      (t) => t.id !== selectedEdgeId.value,
+  if (isLocked.value || (!selectedNodeIds.value.size && !selectedEdgeId.value)) return
+  const nodes = selectedNodeIds.value
+  const edge = selectedEdgeId.value
+  const { states, transitions } = currentProject.value
+  // Edited in place: in exercise mode the project object is only a view.
+  change(() => {
+    replaceAll(
+      transitions,
+      transitions.filter((t) => t.id !== edge && !nodes.has(t.from) && !nodes.has(t.to)),
     )
-    selectedEdgeId.value = null
-  }
-  currentProject.value.updatedAt = new Date()
-  syncToCytoscape()
+    replaceAll(
+      states,
+      states.filter((s) => !nodes.has(s.id)),
+    )
+  })
+  clearSelection()
 }
 
-/** Enters “connection mode”: the next node click completes the edge. */
-const startConnection = () => {
-  if (isLocked.value || selectedNodeIds.value.size !== 1) return
-
-  const nodeId = Array.from(selectedNodeIds.value)[0]
-  if (nodeId !== undefined) {
-    sourceNodeForEdge.value = nodeId
-    selectedNodeIds.value.clear()
-    updateAllStyles()
-  }
+const resetShape = () => {
+  const transition = selectedTransition.value
+  if (!transition) return
+  change(() => {
+    delete transition.curve
+    delete transition.loop
+  })
 }
 
-const toggleNodeSelection = (nodeId: string, multiSelect: boolean) => {
+const runHistory = (action: typeof undo) => {
   if (isLocked.value) return
+  action(currentProject.value)
+  touch()
+  selectedNodeIds.value = new Set([...selectedNodeIds.value].filter(findState))
+  if (!selectedTransition.value) selectedEdgeId.value = null
+  connection.value = null
+  syncToCytoscape()
+  loadDraft()
+}
 
-  if (multiSelect) {
-    if (selectedNodeIds.value.has(nodeId)) {
-      selectedNodeIds.value.delete(nodeId)
+// ---------------------------------------------------------------------------
+// Label field (floating bar)
+// ---------------------------------------------------------------------------
+
+const labelField = ref<HTMLInputElement | null>(null)
+const nameField = ref<HTMLInputElement | null>(null)
+/** Text in the transition field; may be incomplete while typing (TM). */
+const draft = ref('')
+const labelNote = ref('')
+
+const labelPlaceholder = computed(() => ({ DFA: 'a', NFA: 'a', PDA: 'a,$/aa', TM: 'a/R' })[type.value])
+const labelFormat = computed(() => {
+  if (type.value === 'PDA') return 'Eingabe,Kellerspitze/Push'
+  if (type.value === 'TM') return 'Lesen/Schreiben, L oder R'
+  return ''
+})
+
+const loadDraft = () => {
+  labelNote.value = ''
+  draft.value = selectedTransition.value ? toNotation(selectedTransition.value, type.value) : ''
+}
+watch(selectedEdgeId, loadDraft)
+
+const focusLabelField = async () => {
+  await nextTick()
+  labelField.value?.focus({ preventScroll: true })
+  labelField.value?.select()
+}
+
+const onLabelInput = async (event: Event) => {
+  const field = event.target as HTMLInputElement
+  const transition = selectedTransition.value
+  if (!transition || (event as InputEvent).isComposing) return
+
+  const text = field.value.replace(/\s/g, '')
+  const group = `label:${transition.id}`
+  labelNote.value = ''
+
+  if (type.value === 'PDA') {
+    draft.value = text
+    change(() => Object.assign(transition, parsePDA(text)), group)
+  } else if (type.value === 'TM') {
+    const parsed = parseTM(text)
+    draft.value = parsed ? `${parsed.read}/${parsed.action}` : text
+    if (parsed) change(() => applyTMAction(transition, parsed.read, parsed.action), group)
+    else if (!text) change(() => clearTM(transition), group)
+    if (parsed) await selectField(field)
+  } else {
+    const symbol = text.slice(-1)
+    if (symbol === 'ε' && type.value === 'NFA') {
+      labelNote.value = 'Im NEA sind keine ε-Übergänge erlaubt.'
     } else {
-      selectedNodeIds.value.add(nodeId)
+      draft.value = symbol
+      change(() => (transition.symbol = symbol), group)
+    }
+    await selectField(field)
+  }
+  field.value = draft.value
+}
+
+const clearTM = (transition: Transition) => {
+  transition.symbol = ''
+  transition.tmWrite = undefined
+  transition.tmMove = undefined
+}
+
+/** Keeps the finished label selected so that typing again replaces it. */
+const selectField = async (field: HTMLInputElement) => {
+  await nextTick()
+  field.value = draft.value
+  field.select()
+}
+
+const insertEpsilon = () => {
+  const field = labelField.value
+  const transition = selectedTransition.value
+  if (!field || !transition) return
+  field.setRangeText('ε', field.selectionStart ?? 0, field.selectionEnd ?? 0, 'end')
+  field.dispatchEvent(new Event('input'))
+  field.focus()
+}
+
+const onRename = (event: Event) => {
+  const state = selectedState.value
+  if (!state) return
+  const { value } = event.target as HTMLInputElement
+  change(() => (state.label = value), `name:${state.id}`)
+}
+
+/** A state always keeps a visible name. */
+const finishRename = () => {
+  const state = selectedState.value
+  if (state && !state.label.trim()) change(() => (state.label = state.id), `name:${state.id}`)
+  endGroup()
+}
+
+const onFieldKeydown = (e: KeyboardEvent) => {
+  e.stopPropagation()
+  const key = e.key.toLowerCase()
+  if ((e.ctrlKey || e.metaKey) && (key === 'z' || key === 'y')) {
+    e.preventDefault()
+    runHistory(key === 'y' || e.shiftKey ? redo : undo)
+  } else if (e.key === 'Escape' || e.key === 'Enter') {
+    e.preventDefault()
+    ;(e.target as HTMLElement).blur()
+    clearSelection()
+  } else if (e.key === 'Delete' && selectedEdgeId.value) {
+    e.preventDefault()
+    deleteSelected()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Dialog editors (PDA / TM)
+// ---------------------------------------------------------------------------
+
+const editingTransition = ref<Transition | null>(null)
+const hasDialogEditor = computed(() => type.value === 'PDA' || type.value === 'TM')
+
+const openEditor = (id: string) => {
+  if (!hasDialogEditor.value) return
+  editingTransition.value = currentProject.value.transitions.find((t) => t.id === id) ?? null
+}
+
+const closeEditor = () => {
+  editingTransition.value = null
+}
+
+const savePDATransition = (data: PDAFields) => {
+  const transition = editingTransition.value
+  if (transition) change(() => Object.assign(transition, data))
+  loadDraft()
+}
+
+const saveTMTransition = (data: { tmRead: string; action: string }) => {
+  const transition = editingTransition.value
+  if (transition) change(() => applyTMAction(transition, data.tmRead, data.action))
+  loadDraft()
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+/** Colours come from the CSS tokens so canvas and interface always match. */
+const token = (name: string): string => {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim()
+  return `hsl(${value.split(/\s+/).join(', ')})`
+}
+
+const buildStyle = () => {
+  const font = getComputedStyle(document.body).fontFamily
+  const ink = token('foreground')
+  const accent = token('primary')
+  return [
+    {
+      selector: 'node',
+      style: {
+        width: NODE_RADIUS * 2,
+        height: NODE_RADIUS * 2,
+        'background-color': token('card'),
+        'border-width': 1.75,
+        'border-color': ink,
+        label: 'data(label)',
+        color: ink,
+        'font-family': font,
+        'font-size': 15,
+        'font-weight': 500,
+        'text-valign': 'center',
+        'text-halign': 'center',
+        'text-wrap': 'ellipsis',
+        'text-max-width': '46px',
+        'overlay-opacity': 0,
+        'underlay-color': accent,
+        'underlay-shape': 'ellipse',
+        'underlay-padding': RIM_OUTER - NODE_RADIUS,
+        'underlay-opacity': 0,
+      },
+    },
+    { selector: 'node.final', style: { 'border-width': 6, 'border-style': 'double' } },
+    {
+      selector: 'node[?isStartMarker]',
+      style: {
+        width: 1,
+        height: 1,
+        label: '',
+        'border-width': 0,
+        'background-opacity': 0,
+        events: 'no',
+      },
+    },
+    {
+      selector: 'edge',
+      style: {
+        width: 1.75,
+        'line-color': ink,
+        'target-arrow-color': ink,
+        'target-arrow-shape': 'triangle',
+        'arrow-scale': 1.1,
+        'curve-style': 'unbundled-bezier',
+        'edge-distances': 'node-position',
+        label: 'data(label)',
+        color: ink,
+        'font-family': 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        'font-size': 15,
+        'text-background-color': token('background'),
+        'text-background-opacity': 1,
+        'text-background-padding': '4px',
+        'text-background-shape': 'roundrectangle',
+        'text-events': 'yes',
+        'overlay-opacity': 0,
+      },
+    },
+    { selector: 'edge[?isStartEdge]', style: { 'curve-style': 'straight', label: '' } },
+    { selector: 'node.warning', style: { 'border-color': token('warning') } },
+    { selector: 'node.error', style: { 'border-color': token('destructive') } },
+    {
+      selector: 'edge.error',
+      style: {
+        'line-color': token('destructive'),
+        'target-arrow-color': token('destructive'),
+        color: token('destructive'),
+      },
+    },
+    { selector: 'node.hover', style: { 'underlay-opacity': 0.14 } },
+    { selector: 'edge.hover', style: { width: 3 } },
+    {
+      selector: 'node.selected',
+      style: { 'border-color': accent, 'background-color': token('accent') },
+    },
+    {
+      selector: 'edge.selected',
+      style: {
+        width: 2.5,
+        'line-color': accent,
+        'target-arrow-color': accent,
+        color: accent,
+        'z-index': 10,
+      },
+    },
+    // Solid muted colours: with transparency lines would show through labels.
+    {
+      selector: 'node.dimmed',
+      style: { 'border-color': token('input'), color: token('muted-foreground') },
+    },
+    {
+      selector: 'edge.dimmed',
+      style: {
+        'line-color': token('input'),
+        'target-arrow-color': token('input'),
+        color: token('muted-foreground'),
+      },
+    },
+    { selector: 'node.active', style: { 'border-color': accent, 'underlay-opacity': 0.2 } },
+    ...(['success', 'destructive'] as const).map((name) => ({
+      selector: `node.${name === 'success' ? 'accepted' : 'rejected'}`,
+      style: { 'border-color': token(name), 'underlay-color': token(name) },
+    })),
+    {
+      selector: 'edge.taken',
+      style: { width: 2.5, 'line-color': accent, 'target-arrow-color': accent, color: accent, 'z-index': 10 },
+    },
+    { selector: 'node.referenced', style: { 'border-color': accent, 'underlay-opacity': 0.24 } },
+  ] as unknown as cytoscape.StylesheetJson
+}
+
+const getEdgeLabel = (t: Transition): string => {
+  if (type.value === 'TM') return `${t.symbol || '?'}/${t.tmWrite ?? t.tmMove ?? '?'}`
+  if (type.value !== 'PDA' && !t.symbol) return '?'
+  return formatTransitionLabel(type.value, {
+    symbol: t.symbol,
+    input: t.pdaInput,
+    stackTop: t.pdaStackTop,
+    stackPush: t.pdaStackPush,
+  })
+}
+
+/** States with the positions currently on screen (they lead the model mid-drag). */
+const liveStates = (): State[] =>
+  currentProject.value.states.map((s) => {
+    const node = cy?.$id(s.id)
+    return node?.length ? { ...s, position: { ...node.position() } } : s
+  })
+
+const isLoop = (t: Transition) => t.from === t.to
+
+const applyShapes = () => {
+  if (!cy) return
+  const states = liveStates()
+  const { transitions } = currentProject.value
+
+  for (const [index, t] of transitions.entries()) {
+    const edge = cy.$id(t.id)
+    if (!edge.length) continue
+    if (isLoop(t)) {
+      const { angle, size } = t.loop ?? defaultLoop(t, states, transitions)
+      const sweep = loopSweep(size)
+      // Cytoscape puts the loop's control points at 1.4 × distance; the far
+      // end of the loop is the midpoint between them.
+      const reach = size / (1.4 * Math.cos((sweep / 2) * (Math.PI / 180)))
+      edge.style({
+        // Loops with an identical direction get enlarged by Cytoscape; the
+        // invisible offset keeps every loop at exactly its own size.
+        'loop-direction': `${normalizeAngle(angle + 90) + index * 0.001}deg`,
+        'loop-sweep': `${sweep}deg`,
+        'control-point-step-size': reach,
+      })
+    } else {
+      const curve = t.curve ?? defaultCurve(t, states, transitions)
+      edge.style({
+        'control-point-distances': curve.distance,
+        'control-point-weights': curve.weight,
+      })
+    }
+  }
+
+  for (const s of states) {
+    if (!s.isStart) continue
+    cy.$id(START_PREFIX + s.id).position(
+      pointAt(s.position, s.startAngle ?? START_ANGLE, NODE_RADIUS + START_ARROW_LENGTH),
+    )
+  }
+}
+
+const applyClasses = () => {
+  if (!cy) return
+  const { errors, warnings } = validationResult.value
+  const errorIds = new Set(errors.flatMap((e) => e.affectedElements))
+  const warningIds = new Set(warnings.flatMap((w) => w.affectedElements))
+  const active = new Set(props.currentSimulationState ?? [])
+  const taken = new Set((props.moves ?? []).map((m) => m.transitionId))
+
+  for (const s of currentProject.value.states) {
+    const isActive = isLocked.value && active.has(s.id)
+    cy.$id(s.id)
+      .toggleClass('final', s.isFinal)
+      .toggleClass('error', errorIds.has(s.id))
+      .toggleClass('warning', !errorIds.has(s.id) && warningIds.has(s.id))
+      .toggleClass(
+        'selected',
+        selectedNodeIds.value.has(s.id) ||
+          connection.value?.source === s.id ||
+          connection.value?.target === s.id,
+      )
+      .toggleClass('active', isActive)
+      .toggleClass('accepted', isActive && props.outcome === 'accepted')
+      .toggleClass('rejected', isActive && props.outcome === 'rejected')
+      .toggleClass('referenced', !isLocked.value && !!props.highlightedStates?.includes(s.id))
+      .toggleClass('dimmed', isLocked.value && !isActive)
+    cy.$id(START_EDGE_PREFIX + s.id).toggleClass('dimmed', isLocked.value)
+  }
+  for (const t of currentProject.value.transitions) {
+    cy.$id(t.id)
+      .toggleClass('error', errorIds.has(t.id))
+      .toggleClass('selected', selectedEdgeId.value === t.id)
+      .toggleClass('taken', isLocked.value && taken.has(t.id))
+      .toggleClass('dimmed', isLocked.value && !taken.has(t.id))
+  }
+}
+
+/** Tokens carrying the symbol being read along the transitions. */
+const tokenPaths = computed(() => {
+  if (!cy || props.progress == null) return []
+  return (props.moves ?? []).flatMap((move) => {
+    const edge = cy!.$id(move.transitionId) as EdgeSingular
+    if (!edge.length) return []
+    const path = samplePath(edge.sourceEndpoint(), edge.controlPoints() ?? [], edge.targetEndpoint())
+    return [{ move, path }]
+  })
+})
+const tokens = computed(() =>
+  tokenPaths.value.map(({ move, path }) => ({
+    id: move.transitionId,
+    symbol: move.symbol,
+    ...alongPath(path, props.progress ?? 0),
+  })),
+)
+
+const refresh = () => {
+  applyClasses()
+  void placeBar()
+}
+
+/** Pushes the project model into Cytoscape, adding, updating and removing elements. */
+const syncToCytoscape = () => {
+  if (!cy) return
+  const { states, transitions } = currentProject.value
+
+  cy.batch(() => {
+    const wanted = new Set([
+      ...states.map((s) => s.id),
+      ...states
+        .filter((s) => s.isStart)
+        .flatMap((s) => [START_PREFIX + s.id, START_EDGE_PREFIX + s.id]),
+      ...transitions.map((t) => t.id),
+    ])
+    cy!.elements().forEach((el) => {
+      if (!wanted.has(el.id())) el.remove()
+    })
+
+    for (const s of states) {
+      const node = cy!.$id(s.id)
+      if (node.length) {
+        node.data('label', s.label)
+        node.position({ ...s.position })
+      } else {
+        cy!.add({ data: { id: s.id, label: s.label }, position: { ...s.position } })
+      }
+      if (s.isStart && !cy!.$id(START_PREFIX + s.id).length) {
+        cy!.add([
+          { data: { id: START_PREFIX + s.id, isStartMarker: true }, grabbable: false },
+          {
+            data: {
+              id: START_EDGE_PREFIX + s.id,
+              source: START_PREFIX + s.id,
+              target: s.id,
+              isStartEdge: true,
+            },
+          },
+        ])
+      }
+    }
+
+    for (const t of transitions) {
+      const edge = cy!.$id(t.id)
+      const label = getEdgeLabel(t)
+      if (edge.length) edge.data('label', label)
+      else cy!.add({ data: { id: t.id, source: t.from, target: t.to, label } })
+    }
+  })
+
+  applyShapes()
+  if (isLocked.value) lockNodes(true)
+  refresh()
+}
+
+const lockNodes = (locked: boolean) => {
+  cy?.nodes('[!isStartMarker]').forEach((node) => {
+    if (locked) node.ungrabify()
+    else node.grabify()
+  })
+  cy?.boxSelectionEnabled(!locked)
+}
+
+// ---------------------------------------------------------------------------
+// Viewport and floating bar
+// ---------------------------------------------------------------------------
+
+const bar = ref<HTMLElement | null>(null)
+const barPosition = ref({ x: 0, y: 0 })
+const hasSelection = computed(() => selectedStates.value.length > 0 || !!selectedTransition.value)
+const showBar = computed(() => hasSelection.value && !isLocked.value && !isDragging.value)
+
+/** Places the bar next to the selection and keeps it inside the canvas. */
+const placeBar = async () => {
+  if (!cy || !hasSelection.value) return
+  await nextTick()
+  if (!cy || !wrapper.value || !bar.value) return
+
+  let box: { x: number; top: number; bottom: number }
+  let preferAbove = false
+  if (selectedEdgeId.value) {
+    const edge = cy.$id(selectedEdgeId.value)
+    if (!edge.length) return
+    const mid = (edge as unknown as EdgeSingular).renderedMidpoint()
+    const half = 14 * cy.zoom()
+    // Sit on the outer side of a curve, where there is usually nothing else.
+    const chordY =
+      (edge.source().renderedPosition().y + edge.target().renderedPosition().y) / 2
+    preferAbove = mid.y < chordY - 4
+    box = { x: mid.x, top: mid.y - half, bottom: mid.y + half }
+  } else {
+    const nodes = cy.nodes().filter((n) => selectedNodeIds.value.has(n.id()))
+    if (!nodes.length) return
+    const bounds = nodes.renderedBoundingBox({ includeLabels: false, includeUnderlays: false })
+    box = { x: (bounds.x1 + bounds.x2) / 2, top: bounds.y1, bottom: bounds.y2 }
+  }
+
+  const { clientWidth, clientHeight } = wrapper.value
+  const { offsetWidth, offsetHeight } = bar.value
+  const margin = 12
+  const below = box.bottom + margin
+  const above = box.top - margin - offsetHeight
+  const fitsBelow = below + offsetHeight + margin <= clientHeight
+  const y = (preferAbove && above >= margin) || !fitsBelow ? above : below
+  barPosition.value = {
+    x: Math.min(Math.max(box.x - offsetWidth / 2, margin), clientWidth - offsetWidth - margin),
+    y: Math.min(Math.max(y, margin), clientHeight - offsetHeight - margin),
+  }
+}
+watch(showBar, () => void placeBar())
+watch(labelNote, () => void placeBar())
+
+const onViewport = () => {
+  if (!cy) return
+  viewport.value = { zoom: cy.zoom(), ...cy.pan() }
+  void placeBar()
+}
+
+const zoomBy = (factor: number) => {
+  if (!cy) return
+  cy.zoom({
+    level: cy.zoom() * factor,
+    renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
+  })
+}
+
+/** Shows the whole automaton without magnifying small ones. */
+const fitView = () => {
+  if (!cy || !cy.elements().length || !cy.width()) return
+  cy.fit(undefined, Math.min(90, cy.width() * 0.08))
+  if (cy.zoom() > 1) {
+    cy.zoom(1)
+    cy.center()
+  }
+}
+
+const gridStyle = computed(() => {
+  const { zoom, x, y } = viewport.value
+  const size = GRID * zoom * (zoom < 0.6 ? 2 : 1)
+  return { backgroundSize: `${size}px ${size}px`, backgroundPosition: `${x}px ${y}px` }
+})
+
+// ---------------------------------------------------------------------------
+// Creating transitions
+// ---------------------------------------------------------------------------
+
+const toModel = (client: { clientX: number; clientY: number }): Point => {
+  const rect = cyContainer.value!.getBoundingClientRect()
+  const { zoom, x, y } = viewport.value
+  return { x: (client.clientX - rect.left - x) / zoom, y: (client.clientY - rect.top - y) / zoom }
+}
+
+const nearestState = (p: Point): { id: string; distance: number; center: Point } | null => {
+  let best: { id: string; distance: number; center: Point } | null = null
+  for (const s of currentProject.value.states) {
+    const d = Math.hypot(s.position.x - p.x, s.position.y - p.y)
+    if (!best || d < best.distance) best = { id: s.id, distance: d, center: s.position }
+  }
+  return best
+}
+
+const stateNear = (p: Point): string | null => {
+  const near = nearestState(p)
+  return near && near.distance <= RIM_OUTER ? near.id : null
+}
+
+const rimAt = (p: Point): string | null => {
+  const near = nearestState(p)
+  return near && near.distance >= RIM_INNER && near.distance <= RIM_OUTER ? near.id : null
+}
+
+const startConnecting = (source: string | null) => {
+  if (isLocked.value) return
+  selectedNodeIds.value = new Set()
+  selectedEdgeId.value = null
+  connection.value = { source, target: null, cursor: null }
+  refresh()
+}
+
+const toggleConnecting = () => {
+  if (connection.value) clearSelection()
+  else startConnecting(selectedState.value?.id ?? null)
+}
+
+const moveConnection = (p: Point) => {
+  if (!connection.value) return
+  const target = stateNear(p)
+  const changed = connection.value.target !== target
+  connection.value = { ...connection.value, cursor: p, target }
+  if (changed) applyClasses()
+}
+
+/** Click on a state: finishes a pending transition or changes the selection. */
+const onStateTap = (id: string, additive: boolean) => {
+  if (connection.value) {
+    if (connection.value.source) addTransition(connection.value.source, id)
+    else startConnecting(id)
+    return
+  }
+  if (additive) toggleNode(id)
+  else selectNodes([id])
+}
+
+const toggleFinalOf = (id: string) => {
+  const state = findState(id)
+  if (state) change(() => (state.isFinal = !state.isFinal))
+}
+
+/** Preview line shown while a transition is being created. */
+const previewPath = computed(() => {
+  const c = connection.value
+  const source = c?.source ? findState(c.source) : null
+  if (!c || !source || !c.cursor) return ''
+  const from = source.position
+
+  if (c.target === source.id) {
+    const end = pointAt(from, -90, 100)
+    const a = pointAt(from, -126, NODE_RADIUS)
+    const b = pointAt(from, -54, NODE_RADIUS)
+    return `M${a.x},${a.y} C${end.x - 52},${end.y - 4} ${end.x + 52},${end.y - 4} ${b.x},${b.y}`
+  }
+  const target = c.target ? findState(c.target)!.position : null
+  const to = target ? pointAt(target, angleBetween(target, from), NODE_RADIUS) : c.cursor
+  if (Math.hypot(to.x - from.x, to.y - from.y) < NODE_RADIUS) return ''
+  const start = pointAt(from, angleBetween(from, to), NODE_RADIUS)
+  return `M${start.x},${start.y} L${to.x},${to.y}`
+})
+
+let rimPress: { id: string; origin: Point; reach: number; moved: boolean; shift: boolean } | null =
+  null
+let lastRimTap = { id: '', time: 0 }
+
+const pointOf = (e: MouseEvent | TouchEvent) =>
+  'touches' in e ? (e.touches[0] ?? e.changedTouches[0]!) : e
+
+/**
+ * Runs before Cytoscape sees the event. Presses on a state's rim start a
+ * transition; everything else is left to Cytoscape.
+ */
+const onPress = (e: MouseEvent | TouchEvent) => {
+  if (isLocked.value || !cy) return
+  if ('button' in e && e.button !== 0) return
+  if ('touches' in e && e.touches.length !== 1) return
+
+  const p = toModel(pointOf(e))
+  const id = rimAt(p)
+  if (!id) return
+
+  e.preventDefault()
+  e.stopPropagation()
+  ;(document.activeElement as HTMLElement | null)?.blur()
+  rimPress = { id, origin: p, reach: 0, moved: false, shift: e.shiftKey }
+  window.addEventListener('mousemove', onRimMove)
+  window.addEventListener('mouseup', onRimRelease)
+  window.addEventListener('touchmove', onRimMove, { passive: false })
+  window.addEventListener('touchend', onRimRelease)
+  window.addEventListener('touchcancel', stopRimPress)
+}
+
+const onRimMove = (e: MouseEvent | TouchEvent) => {
+  if (!rimPress) return
+  if ('touches' in e) e.preventDefault()
+  const p = toModel(pointOf(e))
+  if (!rimPress.moved) {
+    if (connection.value || Math.hypot(p.x - rimPress.origin.x, p.y - rimPress.origin.y) < 6) return
+    rimPress.moved = true
+    startConnecting(rimPress.id)
+  }
+  const center = findState(rimPress.id)!.position
+  rimPress.reach = Math.max(rimPress.reach, Math.hypot(p.x - center.x, p.y - center.y))
+  moveConnection(p)
+}
+
+const stopRimPress = () => {
+  rimPress = null
+  window.removeEventListener('mousemove', onRimMove)
+  window.removeEventListener('mouseup', onRimRelease)
+  window.removeEventListener('touchmove', onRimMove)
+  window.removeEventListener('touchend', onRimRelease)
+  window.removeEventListener('touchcancel', stopRimPress)
+}
+
+const onRimRelease = (e: MouseEvent | TouchEvent) => {
+  const press = rimPress
+  stopRimPress()
+  if (!press) return
+
+  if (!press.moved) {
+    const now = Date.now()
+    const isDouble = lastRimTap.id === press.id && now - lastRimTap.time < 300
+    lastRimTap = { id: press.id, time: isDouble ? 0 : now }
+    if (isDouble && !connection.value && !selectedEdgeId.value) toggleFinalOf(press.id)
+    else onStateTap(press.id, press.shift)
+    return
+  }
+
+  const target = stateNear(toModel(pointOf(e)))
+  // Back onto the same state is a loop, but only after a deliberate move out.
+  if (target && (target !== press.id || press.reach > RIM_OUTER + 10)) addTransition(press.id, target)
+  else clearSelection()
+}
+
+// -- Hover feedback --------------------------------------------------------
+
+const cursor = ref('')
+let hovered: string | null = null
+
+const setHover = (id: string | null) => {
+  if (hovered === id) return
+  if (hovered) cy?.$id(hovered).removeClass('hover')
+  if (id) cy?.$id(id).addClass('hover')
+  hovered = id
+}
+
+const onPointerMove = (e: MouseEvent) => {
+  if (!cy || isLocked.value || rimPress || shapeDrag || isDragging.value) return
+  const p = toModel(e)
+  if (connection.value) {
+    moveConnection(p)
+    cursor.value = 'crosshair'
+    return
+  }
+  if (e.buttons) return
+  const near = stateNear(p)
+  if (near) {
+    setHover(near)
+    cursor.value = rimAt(p) ? 'crosshair' : 'move'
+  } else if (hovered && findState(hovered)) {
+    setHover(null)
+    cursor.value = ''
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Shaping lines
+// ---------------------------------------------------------------------------
+
+let shapeDrag: { grab: Point; apply: (cursor: Point) => void; id: string; moved: boolean } | null =
+  null
+
+const startShapeDrag = (event: EventObject) => {
+  if (isLocked.value || connection.value || !cy) return
+  const button = (event.originalEvent as MouseEvent | undefined)?.button
+  if (button) return
+  const id: string = event.target.id()
+  const grab = { ...event.position }
+  const states = currentProject.value.states
+  const { transitions } = currentProject.value
+
+  if (id.startsWith(START_EDGE_PREFIX)) {
+    const state = findState(id.slice(START_EDGE_PREFIX.length))
+    if (!state) return
+    const offset = (state.startAngle ?? START_ANGLE) - angleBetween(state.position, grab)
+    shapeDrag = {
+      id,
+      grab,
+      moved: false,
+      apply: (p) => {
+        state.startAngle = snapAngle(normalizeAngle(angleBetween(state.position, p) + offset))
+      },
     }
   } else {
-    selectedNodeIds.value.clear()
-    selectedNodeIds.value.add(nodeId)
+    const transition = transitions.find((t) => t.id === id)
+    const source = transition && findState(transition.from)?.position
+    const target = transition && findState(transition.to)?.position
+    if (!transition || !source || !target) return
+    if (isLoop(transition)) {
+      const start = { ...(transition.loop ?? defaultLoop(transition, states, transitions)) }
+      shapeDrag = {
+        id,
+        grab,
+        moved: false,
+        apply: (p) => (transition.loop = dragLoop(source, start, grab, p)),
+      }
+    } else {
+      const start = { ...(transition.curve ?? defaultCurve(transition, states, transitions)) }
+      shapeDrag = {
+        id,
+        grab,
+        moved: false,
+        apply: (p) => (transition.curve = bendCurve(source, target, start, grab, p)),
+      }
+    }
   }
-  updateAllStyles()
+  cy.userPanningEnabled(false)
+  cy.boxSelectionEnabled(false)
 }
 
-// ---------------------------------------------------------------------------
-// PDA / TM modal editor actions
-// ---------------------------------------------------------------------------
-
-/** Opens the PDA transition modal for the given edge. */
-const openPDAEditor = (transitionId: string) => {
-  if (!requiresModalEditor(currentProject.value.type)) return
-
-  const transition = currentProject.value.transitions.find((t) => t.id === transitionId)
-  if (!transition) return
-
-  editingTransition.value = transition
-  pdaEditorVisible.value = true
-}
-
-/** Applies the saved PDA fields back to the transition model. */
-const savePDATransition = (data: {
-  pdaInput: string
-  pdaStackTop: string
-  pdaStackPush: string
-}) => {
-  if (!editingTransition.value) return
-
-  editingTransition.value.pdaInput = data.pdaInput
-  editingTransition.value.pdaStackTop = data.pdaStackTop
-  editingTransition.value.pdaStackPush = data.pdaStackPush
-
-  currentProject.value.updatedAt = new Date()
-  syncToCytoscape()
-
-  editingTransition.value = null
-}
-
-/** Opens the TM transition modal for the given edge. */
-const openTMEditor = (transitionId: string) => {
-  const transition = currentProject.value.transitions.find((t) => t.id === transitionId)
-  if (!transition) return
-
-  editingTransition.value = transition
-  tmEditorVisible.value = true
-}
-
-/** Applies the saved TM read/action back to the transition model. */
-const saveTMTransition = (data: { tmRead: string; action: string }) => {
-  if (!editingTransition.value) return
-
-  editingTransition.value.symbol = data.tmRead
-
-  if (data.action === 'L' || data.action === 'R') {
-    editingTransition.value.tmMove = data.action as 'L' | 'R'
-    editingTransition.value.tmWrite = undefined
-  } else {
-    editingTransition.value.tmWrite = data.action
-    editingTransition.value.tmMove = undefined
+const moveShapeDrag = (event: EventObject) => {
+  if (!shapeDrag || !cy) return
+  const { grab } = shapeDrag
+  const p = event.position
+  if (!shapeDrag.moved) {
+    if (Math.hypot(p.x - grab.x, p.y - grab.y) * cy.zoom() < 4) return
+    shapeDrag.moved = true
+    isDragging.value = true
+    cursor.value = 'grabbing'
+    record(currentProject.value)
   }
-
-  currentProject.value.updatedAt = new Date()
-  syncToCytoscape()
-  editingTransition.value = null
+  shapeDrag.apply({ ...p })
+  applyShapes()
 }
 
-/**
- * Parses a 3-character TM input buffer ("X/Y") and writes the
- * read symbol + action (move or write) into the transition.
- */
-const parseTMInput = (input: string, transition: Transition) => {
-  // input ist immer genau "X/Y" — 3 Zeichen
-  const read = input.charAt(0) // Position 0: Lese-Symbol
-  // Position 1: immer '/'
-  const action = input.charAt(2) // Position 2: L, R oder Schreib-Symbol
-
-  if (!read || !action) return
-
-  transition.symbol = read
-
-  if (action === 'L' || action === 'R') {
-    transition.tmMove = action as 'L' | 'R'
-    transition.tmWrite = undefined
-  } else {
-    transition.tmWrite = action
-    transition.tmMove = undefined
-  }
+const endShapeDrag = () => {
+  if (!shapeDrag || !cy) return
+  const { moved, id } = shapeDrag
+  shapeDrag = null
+  cy.userPanningEnabled(true)
+  cy.boxSelectionEnabled(!isLocked.value)
+  if (!moved) return
+  isDragging.value = false
+  cursor.value = ''
+  touch()
+  if (id.startsWith(START_EDGE_PREFIX)) clearSelection()
+  else selectEdge(id)
 }
 
 // ---------------------------------------------------------------------------
-// Keyboard input handlers for inline edge editing
+// Cytoscape events
 // ---------------------------------------------------------------------------
 
-/**
- * TM edge keyboard handler: accumulates a 3-char buffer ("c/L") and
- * auto-commits on the third character.
- */
-const handleTMKeyboardInput = (e: KeyboardEvent, transition: Transition) => {
-  if (e.key === 'Backspace') {
-    e.preventDefault()
-    tmInputBuffer.value = tmInputBuffer.value.slice(0, -1)
+const registerEvents = (core: Core) => {
+  const isMarker = (event: EventObject) => event.target.id().startsWith(START_PREFIX)
 
-    // Bei leerem Buffer: Transition leeren
-    if (tmInputBuffer.value === '') {
-      transition.symbol = ''
-      transition.tmWrite = undefined
-      transition.tmMove = undefined
-      currentProject.value.updatedAt = new Date()
-      syncToCytoscape()
+  // -- Moving states, alone or as a group ---------------------------------
+  let origins: Map<string, Point> | null = null
+  let recorded = false
+
+  core.on('grab', 'node', (event) => {
+    const id: string = event.target.id()
+    const ids = selectedNodeIds.value.has(id) ? [...selectedNodeIds.value] : [id]
+    origins = new Map(ids.map((i) => [i, { ...core.$id(i).position() }]))
+    recorded = false
+  })
+
+  core.on('drag', 'node', (event) => {
+    const start = origins?.get(event.target.id())
+    if (!origins || !start) return
+    if (!recorded) {
+      record(currentProject.value)
+      recorded = true
+      isDragging.value = true
+      setHover(null)
+    }
+    const now = event.target.position()
+    const dx = now.x - start.x
+    const dy = now.y - start.y
+    for (const [id, origin] of origins) {
+      if (id !== event.target.id()) core.$id(id).position({ x: origin.x + dx, y: origin.y + dy })
+    }
+    applyShapes()
+  })
+
+  core.on('dragfree', 'node', () => {
+    if (!origins || !recorded) return
+    for (const id of origins.keys()) {
+      const state = findState(id)
+      if (state) state.position = { ...core.$id(id).position() }
+    }
+    origins = null
+    isDragging.value = false
+    touch()
+    syncToCytoscape()
+  })
+
+  // -- Shaping lines ------------------------------------------------------
+  core.on('tapstart', 'edge', startShapeDrag)
+  core.on('tapdrag', moveShapeDrag)
+  core.on('tapend', endShapeDrag)
+
+  core.on('mouseover', 'edge', (event) => {
+    if (isLocked.value || connection.value || shapeDrag || rimPress || isDragging.value) return
+    setHover(event.target.id())
+    cursor.value = 'grab'
+  })
+  core.on('mouseout', 'edge', () => {
+    if (shapeDrag) return
+    setHover(null)
+    cursor.value = ''
+  })
+
+  // -- Selecting ----------------------------------------------------------
+  core.on('tap', 'node', (event) => {
+    if (isLocked.value || isMarker(event)) return
+    onStateTap(event.target.id(), !!(event.originalEvent as MouseEvent | undefined)?.shiftKey)
+  })
+
+  core.on('tap', 'edge', (event) => {
+    if (isLocked.value || isMarker(event)) return
+    connection.value = null
+    selectEdge(event.target.id())
+  })
+
+  core.on('tap', (event) => {
+    if (!isLocked.value && event.target === core) clearSelection()
+  })
+
+  core.on('box', 'node', (event) => {
+    if (isLocked.value || isMarker(event)) return
+    selectNodes([...selectedNodeIds.value, event.target.id()])
+  })
+
+  core.on('cxttap', 'node', (event) => {
+    if (isLocked.value || isMarker(event)) return
+    startConnecting(event.target.id())
+  })
+
+  // -- Double-click -------------------------------------------------------
+  core.on('dbltap', (event) => {
+    if (isLocked.value || event.target !== core) return
+    addState({ ...event.position })
+  })
+  core.on('dbltap', 'node', (event) => {
+    if (isLocked.value || isMarker(event)) return
+    toggleFinalOf(event.target.id())
+  })
+  core.on('dbltap', 'edge', (event) => {
+    if (isLocked.value || isMarker(event)) return
+    openEditor(event.target.id())
+  })
+
+  core.on('viewport', onViewport)
+  core.on('resize', () => void placeBar())
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard
+// ---------------------------------------------------------------------------
+
+const handleKeyDown = async (e: KeyboardEvent) => {
+  if (!cy || isLocked.value || document.querySelector('dialog[open]')) return
+  const active = document.activeElement as HTMLElement | null
+  if (active && (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable)) return
+
+  const key = e.key.toLowerCase()
+  if (e.ctrlKey || e.metaKey) {
+    if (key === 'z' || key === 'y') {
+      e.preventDefault()
+      runHistory(key === 'y' || e.shiftKey ? redo : undo)
+    } else if (key === 'a') {
+      e.preventDefault()
+      selectNodes(currentProject.value.states.map((s) => s.id))
     }
     return
   }
 
   if (e.key === 'Escape') {
-    e.preventDefault()
-    tmInputBuffer.value = ''
-    return
-  }
-
-  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    e.preventDefault()
-    if (/\s/.test(e.key)) return
-
-    const bufLen = tmInputBuffer.value.length
-
-    if (bufLen === 0) {
-      // Erstes Zeichen: das Lese-Symbol
-      tmInputBuffer.value = e.key
-    } else if (bufLen === 1) {
-      // Zweites Zeichen: MUSS '/' sein — alles andere: Buffer reset
-      if (e.key !== '/') {
-        tmInputBuffer.value = ''
-        return
-      }
-      tmInputBuffer.value += e.key
-    } else if (bufLen === 2) {
-      // Drittes Zeichen: Action (L/R oder Schreib-Symbol) → AUTO APPLY!
-      tmInputBuffer.value += e.key // Buffer: "c/L"
-      parseTMInput(tmInputBuffer.value, transition)
-      currentProject.value.updatedAt = new Date()
-      syncToCytoscape()
-      setTimeout(() => {
-        tmInputBuffer.value = ''
-      }, 400) // Kurzes visuelles Feedback
-    }
-  }
-}
-
-/**
- * PDA edge keyboard handler: accumulates input in the compact
- * `input,stackTop/stackPush` notation and commits on Enter.
- */
-const handlePDAKeyboardInput = (e: KeyboardEvent, transition: Transition) => {
-  if (e.key === 'Backspace') {
-    e.preventDefault()
-    pdaInputBuffer.value = pdaInputBuffer.value.slice(0, -1)
-
-    if (pdaInputBuffer.value === '') {
-      transition.pdaInput = ''
-      transition.pdaStackTop = ''
-      transition.pdaStackPush = ''
-    } else {
-      parsePDAInput(pdaInputBuffer.value, transition)
-    }
-
-    currentProject.value.updatedAt = new Date()
-    syncToCytoscape()
-    return
-  }
-
-  if (e.key === 'Enter') {
-    e.preventDefault()
-    parsePDAInput(pdaInputBuffer.value, transition)
-    pdaInputBuffer.value = ''
-    currentProject.value.updatedAt = new Date()
-    syncToCytoscape()
-    return
-  }
-
-  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    e.preventDefault()
-
-    if (/\s/.test(e.key)) {
-      console.warn('⚠️ Leerzeichen sind nicht erlaubt!')
-      return
-    }
-
-    pdaInputBuffer.value += e.key
-    parsePDAInput(pdaInputBuffer.value, transition)
-    currentProject.value.updatedAt = new Date()
-    syncToCytoscape()
-  }
-}
-
-const parsePDAInput = (input: string, transition: Transition) => {
-  input = input.replace(/\s/g, '')
-
-  const parts = input.split('/')
-  const leftSide = parts[0] || ''
-  const rightSide = parts[1] || ''
-
-  const leftParts = leftSide.split(',')
-  let inputSymbol = leftParts[0] || ''
-  let stackTopSymbol = leftParts[1] || ''
-
-  if (inputSymbol.length > 1 && inputSymbol !== 'ε') {
-    inputSymbol = inputSymbol.charAt(0)
-  }
-
-  if (stackTopSymbol.length > 1 && stackTopSymbol !== 'ε') {
-    stackTopSymbol = stackTopSymbol.charAt(0)
-  }
-
-  transition.pdaInput = inputSymbol === 'ε' || inputSymbol === '' ? '' : inputSymbol
-  transition.pdaStackTop = stackTopSymbol === 'ε' || stackTopSymbol === '' ? '' : stackTopSymbol
-  transition.pdaStackPush = rightSide === 'ε' || rightSide === '' ? '' : rightSide
-}
-
-// ---------------------------------------------------------------------------
-// Cytoscape initialisation
-// ---------------------------------------------------------------------------
-
-const initializeCytoscape = () => {
-  if (!cyContainer.value) return
-
-  syncEdgeIdCounter()
-
-  const nodeBgColor = isDark.value ? '#27272a' : '#fff'
-  const nodeBorderColor = isDark.value ? '#e4e4e7' : '#000'
-  const edgeColor = isDark.value ? '#e4e4e7' : '#000'
-  const labelColor = isDark.value ? '#e4e4e7' : '#000'
-  const textBgColor = isDark.value ? '#27272a' : '#fff'
-
-  cy = cytoscape({
-    container: cyContainer.value,
-    style: [
-      {
-        selector: 'node',
-        style: {
-          'background-color': nodeBgColor,
-          'border-width': 2,
-          'border-color': nodeBorderColor,
-          color: labelColor,
-          label: 'data(label)',
-          width: 56,
-          height: 56,
-          'text-valign': 'center',
-          'text-halign': 'center',
-          'font-size': 12,
-          'font-family': 'monospace',
-          'font-weight': 'bold',
-        },
-      },
-      {
-        selector: 'node[?isStartMarker]',
-        style: {
-          width: 1,
-          height: 1,
-          'background-color': edgeColor,
-          'border-width': 0,
-          label: '',
-        },
-      },
-      {
-        selector: 'edge',
-        style: {
-          width: 2,
-          'line-color': edgeColor,
-          'target-arrow-color': edgeColor,
-          'target-arrow-shape': 'triangle',
-          'curve-style': 'bezier',
-          label: 'data(label)',
-          color: labelColor,
-          'font-size': 14,
-          'text-background-opacity': 1,
-          'text-background-color': textBgColor,
-          'text-background-padding': '3px',
-        },
-      },
-      {
-        selector: 'edge[?isStartEdge]',
-        style: {
-          width: 2.5,
-          'line-color': edgeColor,
-          'target-arrow-color': edgeColor,
-          'target-arrow-shape': 'triangle',
-          'curve-style': 'straight',
-          label: '',
-        },
-      },
-    ],
-    layout: { name: 'preset' },
-    userZoomingEnabled: true,
-    userPanningEnabled: true,
-    boxSelectionEnabled: true,
-    autoungrabify: false,
-    autounselectify: true,
-  })
-
-  registerCytoscapeEvents()
-  syncToCytoscape()
-}
-
-// ---------------------------------------------------------------------------
-// Cytoscape event registration
-// ---------------------------------------------------------------------------
-
-const registerCytoscapeEvents = () => {
-  if (!cy) return
-
-  // --- DRAG START ---
-  cy.on('grab', 'node', (event) => {
-    if (isLocked.value) {
-      event.preventDefault()
-      return
-    }
-
-    const grabbedNode = event.target
-    if (grabbedNode.id().startsWith('__start_')) return
-
-    if (!selectedNodeIds.value.has(grabbedNode.id())) {
-      isDragging = false
-      return
-    }
-
-    isDragging = true
-    dragStartPositions.clear()
-
-    selectedNodeIds.value.forEach((nodeId) => {
-      const node = cy!.$id(nodeId)
-      if (node.length > 0) {
-        dragStartPositions.set(nodeId, {
-          x: node.position('x'),
-          y: node.position('y'),
-        })
-      }
-    })
-  })
-
-  // --- DRAG ---
-  cy.on('drag', 'node', (event) => {
-    if (isLocked.value || !isDragging || selectedNodeIds.value.size <= 1) return
-
-    const draggedNode = event.target
-    const draggedNodeId = draggedNode.id()
-    if (draggedNodeId.startsWith('__start_')) return
-
-    const startPos = dragStartPositions.get(draggedNodeId)
-    if (!startPos) return
-
-    const currentPos = draggedNode.position()
-    const deltaX = currentPos.x - startPos.x
-    const deltaY = currentPos.y - startPos.y
-
-    selectedNodeIds.value.forEach((nodeId) => {
-      if (nodeId === draggedNodeId) return
-
-      const node = cy!.$id(nodeId)
-      const nodeStartPos = dragStartPositions.get(nodeId)
-
-      if (node.length > 0 && nodeStartPos) {
-        node.position({
-          x: nodeStartPos.x + deltaX,
-          y: nodeStartPos.y + deltaY,
-        })
-      }
-    })
-  })
-
-  // --- DRAG END ---
-  cy.on('dragfree', 'node', (event) => {
-    if (isLocked.value) return
-
-    const node = event.target
-    const nodeId = node.id()
-    if (nodeId.startsWith('__start_')) return
-
-    if (isDragging && selectedNodeIds.value.size > 1) {
-      selectedNodeIds.value.forEach((id) => {
-        const cyNode = cy!.$id(id)
-        const state = currentProject.value.states.find((s) => s.id === id)
-        if (state && cyNode.length > 0) {
-          state.position = cyNode.position()
-        }
-      })
-      isDragging = false
-      dragStartPositions.clear()
-      currentProject.value.updatedAt = new Date()
-      syncToCytoscape()
-    } else {
-      const state = currentProject.value.states.find((s) => s.id === nodeId)
-      if (state) {
-        state.position = node.position()
-        currentProject.value.updatedAt = new Date()
-        syncToCytoscape()
-      }
-    }
-  })
-
-  cy.on('tap', 'node', (event) => {
-    if (isLocked.value) return
-
-    const node = event.target
-    if (node.id().startsWith('__start_')) return
-
-    const shiftPressed = event.originalEvent?.shiftKey || false
-
-    if (sourceNodeForEdge.value) {
-      const targetId = node.id()
-      const edgeId = `e${edgeIdCounter++}`
-      currentProject.value.transitions.push({
-        id: edgeId,
-        from: sourceNodeForEdge.value,
-        to: targetId,
-        symbol: '',
-        pdaInput: '',
-        pdaStackTop: '',
-        pdaStackPush: '',
-        // tmWrite and tmMove are optional - undefined by default
-      })
-      selectedEdgeId.value = edgeId
-      selectedNodeIds.value.clear()
-      sourceNodeForEdge.value = null
-      currentProject.value.updatedAt = new Date()
-      syncToCytoscape()
-      return
-    }
-
-    selectedEdgeId.value = null
-    toggleNodeSelection(node.id(), shiftPressed)
-  })
-
-  cy.on('cxttap', 'node', (event) => {
-    if (isLocked.value) return
-
-    event.preventDefault()
-    const node = event.target
-    if (node.id().startsWith('__start_')) return
-
-    sourceNodeForEdge.value = node.id()
-    selectedNodeIds.value.clear()
-    selectedEdgeId.value = null
-    updateAllStyles()
-  })
-
-  cy.on('tap', 'edge', (event) => {
-    if (isLocked.value) return
-
-    const edge = event.target
-    if (edge.id().startsWith('__start_edge_')) return
-
-    selectedEdgeId.value = edge.id()
-    selectedNodeIds.value.clear()
-    updateAllStyles()
-  })
-
-  cy.on('tap', (event) => {
-    if (isLocked.value) return
-
-    if (event.target === cy) {
-      selectedNodeIds.value.clear()
-      selectedEdgeId.value = null
-      sourceNodeForEdge.value = null
-      updateAllStyles()
-    }
-  })
-
-  cy.on('boxend', () => {
-    if (isLocked.value) return
-
-    const cySelected = cy!.$('node:selected')
-    const realNodes = cySelected.filter((node) => !node.id().startsWith('__start_'))
-
-    realNodes.forEach((node) => {
-      selectedNodeIds.value.add(node.id())
-    })
-
-    cy!.nodes().unselect()
-    selectedEdgeId.value = null
-    updateAllStyles()
-  })
-
-  cy.on('dbltap', (event) => {
-    if (isLocked.value) return
-
-    if (event.target !== cy) return
-    const pos = event.position
-
-    const existingNumbers = currentProject.value.states
-      .map((s) => {
-        const match = s.id.match(/^q(\d+)$/)
-        return match?.[1] ? parseInt(match[1]) : -1
-      })
-      .filter((n) => n >= 0)
-
-    const maxNumber = existingNumbers.length > 0 ? Math.max(...existingNumbers) : -1
-    const nextNumber = maxNumber + 1
-
-    const id = `q${nextNumber}`
-    currentProject.value.states.push({
-      id,
-      label: id,
-      isStart: currentProject.value.states.length === 0,
-      isFinal: false,
-      position: { x: pos.x, y: pos.y },
-    })
-    currentProject.value.updatedAt = new Date()
-    syncToCytoscape()
-  })
-
-  cy.on('dbltap', 'node', (event) => {
-    if (isLocked.value) return
-
-    const node = event.target
-    if (node.id().startsWith('__start_')) return
-
-    const state = currentProject.value.states.find((s) => s.id === node.id())
-    if (state) {
-      state.isFinal = !state.isFinal
-      currentProject.value.updatedAt = new Date()
-      updateAllStyles()
-    }
-  })
-
-  // Double-click on edge: PDA → PDA Modal, TM → TM Modal
-  cy.on('dbltap', 'edge', (event) => {
-    if (isLocked.value) return
-
-    const edge = event.target
-    if (edge.id().startsWith('__start_edge_')) return
-
-    if (currentProject.value.type === 'PDA' && requiresModalEditor(currentProject.value.type)) {
-      openPDAEditor(edge.id())
-    } else if (currentProject.value.type === 'TM') {
-      // Open TM modal editor
-      openTMEditor(edge.id())
-    }
-  })
-}
-
-onMounted(() => {
-  initializeCytoscape()
-})
-
-onUnmounted(() => {
-  if (cy) {
-    cy.destroy()
-    cy = null
-  }
-})
-
-/**
- * One-way sync: pushes the project model (states + transitions) into
- * Cytoscape, adding / updating / removing elements as needed.
- */
-const syncToCytoscape = () => {
-  if (!cy) return
-
-  // --- 1. REMOVE deleted nodes/edges ---
-  cy.nodes().forEach((node) => {
-    const nodeId = node.id()
-    if (nodeId.startsWith('__start_')) {
-      const targetId = nodeId.replace('__start_', '')
-      const targetExists = currentProject.value.states.some((s) => s.id === targetId && s.isStart)
-      if (!targetExists) {
-        node.remove()
-      }
-    } else {
-      if (!currentProject.value.states.some((s) => s.id === nodeId)) {
-        node.remove()
-      }
-    }
-  })
-
-  cy.edges().forEach((edge) => {
-    const edgeId = edge.id()
-    if (edgeId.startsWith('__start_edge_')) {
-      const targetId = edgeId.replace('__start_edge_', '')
-      const targetExists = currentProject.value.states.some((s) => s.id === targetId && s.isStart)
-      if (!targetExists) {
-        edge.remove()
-      }
-    } else {
-      if (!currentProject.value.transitions.some((t) => t.id === edgeId)) {
-        edge.remove()
-      }
-    }
-  })
-
-  // --- 2. ADD/UPDATE nodes ---
-  currentProject.value.states.forEach((state) => {
-    const existingNode = cy!.$id(state.id)
-
-    if (existingNode.length > 0) {
-      existingNode.data('label', state.label)
-      existingNode.position(state.position)
-    } else {
-      cy!.add({
-        data: { id: state.id, label: state.label },
-        position: state.position,
-      })
-    }
-
-    const markerId = `__start_${state.id}`
-    const existingMarker = cy!.$id(markerId)
-
-    if (state.isStart) {
-      const markerPos = { x: state.position.x - 80, y: state.position.y }
-
-      if (existingMarker.length > 0) {
-        existingMarker.position(markerPos)
-      } else {
-        cy!.add({
-          data: { id: markerId, label: '', isStartMarker: true },
-          position: markerPos,
-        })
-        cy!.$id(markerId).ungrabify()
-      }
-
-      const startEdgeId = `__start_edge_${state.id}`
-      const existingStartEdge = cy!.$id(startEdgeId)
-      if (existingStartEdge.length === 0) {
-        cy!.add({
-          data: { id: startEdgeId, source: markerId, target: state.id, isStartEdge: true },
-        })
-      }
-    } else {
-      if (existingMarker.length > 0) {
-        existingMarker.remove()
-      }
-      const startEdgeId = `__start_edge_${state.id}`
-      const existingStartEdge = cy!.$id(startEdgeId)
-      if (existingStartEdge.length > 0) {
-        existingStartEdge.remove()
-      }
-    }
-  })
-
-  // --- 3. ADD/UPDATE edges ---
-  currentProject.value.transitions.forEach((transition) => {
-    const existingEdge = cy!.$id(transition.id)
-
-    // Use getEdgeLabel() for all types (incl. TM)
-    const label = getEdgeLabel(transition)
-
-    if (existingEdge.length > 0) {
-      existingEdge.data('label', label)
-      existingEdge.data('source', transition.from)
-      existingEdge.data('target', transition.to)
-    } else {
-      cy!.add({
-        data: {
-          id: transition.id,
-          source: transition.from,
-          target: transition.to,
-          label: label,
-        },
-      })
-    }
-  })
-
-  updateAllStyles()
-}
-
-// ---------------------------------------------------------------------------
-// Global keyboard handler
-// ---------------------------------------------------------------------------
-
-/** Handles Delete, ESC, and per-type edge/node label editing keystrokes. */
-const handleKeyDown = (e: KeyboardEvent) => {
-  // Skip keyboard input if any modal is open
-  if (pdaEditorVisible.value || tmEditorVisible.value) return
-
-  if (!cy || isLocked.value) return
-
-  // GLOBAL FOCUS CHECK: If any input element is focused, don't interfere
-  // This prevents blocking input in dialogs, test panels, etc.
-  const activeEl = document.activeElement as HTMLElement
-  if (
-    activeEl?.tagName === 'INPUT' ||
-    activeEl?.tagName === 'TEXTAREA' ||
-    activeEl?.contentEditable === 'true'
-  ) {
-    return
-  }
-
-  if (e.key === 'Escape' && sourceNodeForEdge.value) {
-    sourceNodeForEdge.value = null
-    updateAllStyles()
-    return
-  }
-
-  if (e.key === 'Escape' && renameState.value.active) {
-    cancelRename()
-    return
-  }
-
-  if (e.key === 'Delete') {
+    clearSelection()
+  } else if (e.key === 'Delete' || e.key === 'Backspace') {
     e.preventDefault()
     deleteSelected()
-    return
-  }
-
-  // Edge editing with keyboard
-  if (selectedEdgeId.value) {
-    const transition = currentProject.value.transitions.find((t) => t.id === selectedEdgeId.value)
-    if (!transition) return
-
-    // PDA: Keyboard Parser
-    if (currentProject.value.type === 'PDA') {
-      handlePDAKeyboardInput(e, transition)
-      return
-    }
-
-    // TM keyboard input parser
-    if (currentProject.value.type === 'TM') {
-      handleTMKeyboardInput(e, transition)
-      return
-    }
-
-    // DFA/NFA: Single character replacement
-    if (e.key === 'Backspace') {
+  } else if (e.key.length === 1 && !e.altKey && e.key !== ' ') {
+    // Typing with an element selected edits its label.
+    const state = selectedState.value
+    if (state) {
       e.preventDefault()
-      transition.symbol = ''
-      currentProject.value.updatedAt = new Date()
-      syncToCytoscape()
-      return
-    }
-
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      e.preventDefault()
-
-      if (currentProject.value.type === 'NFA' && e.key === 'ε') {
-        console.warn('⚠️ Im NEA sind keine ε-Übergänge erlaubt!')
-        return
-      }
-
-      transition.symbol = e.key
-      currentProject.value.updatedAt = new Date()
-      syncToCytoscape()
-    }
-    return
-  }
-
-  // NODE LABEL EDITING
-  if (selectedNodeIds.value.size === 1) {
-    const nodeId = Array.from(selectedNodeIds.value)[0]!
-    const state = currentProject.value.states.find((s) => s.id === nodeId)
-    if (!state) return
-
-    // Start rename mode if not already active
-    if (!renameState.value.active && e.key.length === 1) {
-      e.preventDefault()
-      startRename('canvas-node', nodeId, state.label)
-      appendCharacter(e.key)
-      if (cy) cy.$id(nodeId).data('label', renameState.value.value)
-      return
-    }
-
-    // Continue rename if already in node-rename mode
-    if (renameState.value.mode === 'canvas-node') {
-      if (e.key === 'Backspace') {
-        e.preventDefault()
-        removeLastCharacter()
-        const updatedLabel = renameState.value.value
-        state.label = updatedLabel
-        if (cy) cy.$id(nodeId).data('label', updatedLabel)
-        return
-      }
-
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        state.label = renameState.value.value
-        currentProject.value.updatedAt = new Date()
-        cancelRename()
-        syncToCytoscape()
-        return
-      }
-
-      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault()
-        appendCharacter(e.key)
-        const updatedLabel = renameState.value.value
-        state.label = updatedLabel
-        if (cy) cy.$id(nodeId).data('label', updatedLabel)
-      }
+      change(() => (state.label += e.key), `name:${state.id}`)
+      await nextTick()
+      nameField.value?.focus({ preventScroll: true })
+      nameField.value?.setSelectionRange(state.label.length, state.label.length)
+    } else if (selectedTransition.value) {
+      // Focus moves before the key is processed, so the field receives it.
+      labelField.value?.focus({ preventScroll: true })
+      labelField.value?.select()
     }
   }
 }
 
-onMounted(() => window.addEventListener('keydown', handleKeyDown))
-onUnmounted(() => window.removeEventListener('keydown', handleKeyDown))
+// ---------------------------------------------------------------------------
+// Lifecycle
+// ---------------------------------------------------------------------------
+
+onMounted(() => {
+  cy = cytoscape({
+    container: cyContainer.value,
+    style: buildStyle(),
+    layout: { name: 'preset' },
+    minZoom: 0.25,
+    maxZoom: 3,
+    boxSelectionEnabled: true,
+    autounselectify: true,
+  })
+  registerEvents(cy)
+  resetHistory()
+  syncToCytoscape()
+  fitView()
+  onViewport()
+
+  // Capture phase on the parent: runs before Cytoscape's own listeners.
+  wrapper.value?.addEventListener('mousedown', onCanvasPress, true)
+  wrapper.value?.addEventListener('touchstart', onCanvasPress, { capture: true, passive: false })
+  window.addEventListener('keydown', handleKeyDown)
+})
+
+/**
+ * Cytoscape caches where the canvas sits on the page. The cache goes stale when
+ * a bar above appears or disappears, and clicks would land beside their target.
+ */
+let lastOrigin = ''
+const syncOrigin = () => {
+  if (!cy || !cyContainer.value) return
+  const { left, top } = cyContainer.value.getBoundingClientRect()
+  const origin = `${left},${top}`
+  if (origin !== lastOrigin) cy.resize()
+  lastOrigin = origin
+}
+
+const onCanvasPress = (e: MouseEvent | TouchEvent) => {
+  syncOrigin()
+  if (cyContainer.value?.contains(e.target as Node)) onPress(e)
+}
+
+onUnmounted(() => {
+  stopRimPress()
+  window.removeEventListener('keydown', handleKeyDown)
+  cy?.destroy()
+  cy = null
+})
+
+watch(
+  () => currentProject.value.id,
+  () => {
+    closeEditor()
+    stopRimPress()
+    selectedNodeIds.value = new Set()
+    selectedEdgeId.value = null
+    connection.value = null
+    resetHistory()
+    cy?.elements().remove()
+    syncToCytoscape()
+    fitView()
+  },
+)
+
+watch(type, syncToCytoscape)
+watch(isDark, async () => {
+  await nextTick()
+  cy?.style(buildStyle())
+  applyShapes()
+})
+watch(() => [props.currentSimulationState, props.outcome, props.moves, props.highlightedStates], applyClasses)
+watch(isLocked, (locked) => {
+  closeEditor()
+  setHover(null)
+  cursor.value = ''
+  lockNodes(locked)
+  clearSelection()
+})
 </script>
 
 <template>
-  <div :key="canvasKey" class="relative w-full h-full">
-    <!-- Grid -->
-    <div
-      class="absolute inset-0 pointer-events-none"
-      style="
-        background-image: radial-gradient(circle, #cbd5e1 1px, transparent 1px);
-        background-size: 20px 20px;
-      "
-    ></div>
+  <div
+    ref="wrapper"
+    class="canvas relative h-full w-full overflow-hidden"
+    :style="{ ...gridStyle, cursor }"
+    @mousemove="onPointerMove"
+    @contextmenu.prevent
+  >
+    <div ref="cyContainer" class="absolute inset-0"></div>
 
-    <!-- Simulation Status Badge -->
-    <div
-      v-if="isSimulating"
-      class="absolute top-4 right-4 z-40 bg-blue-600 text-white px-4 py-2 rounded-full shadow-lg flex items-center gap-2 animate-pulse"
+    <!-- Preview of the transition being created -->
+    <svg
+      v-if="previewPath"
+      class="pointer-events-none absolute inset-0 h-full w-full text-primary"
+      aria-hidden="true"
     >
-      <Lock class="w-4 h-4" />
-      <span class="text-xs font-bold">Simulation Running</span>
-    </div>
+      <defs>
+        <marker id="preview-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+          <path d="M0,0 L8,4 L0,8 Z" fill="currentColor" />
+        </marker>
+      </defs>
+      <g :transform="`translate(${viewport.x} ${viewport.y}) scale(${viewport.zoom})`">
+        <path
+          :d="previewPath"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          marker-end="url(#preview-arrow)"
+        />
+      </g>
+    </svg>
+
+    <svg v-if="isLocked && tokens.length" class="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
+      <g :transform="`translate(${viewport.x} ${viewport.y}) scale(${viewport.zoom})`">
+        <g v-for="t in tokens" :key="t.id" :transform="`translate(${t.x} ${t.y})`">
+          <circle r="13" class="fill-primary" />
+          <text y="5" text-anchor="middle" class="fill-primary-foreground font-mono text-[15px] font-semibold">{{ t.symbol }}</text>
+        </g>
+      </g>
+    </svg>
 
     <!-- Toolbar -->
-    <div
-      class="absolute top-4 left-1/2 -translate-x-1/2 z-50 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md rounded-full shadow-xl border border-zinc-200/50 dark:border-zinc-700/50 px-3 py-2.5 flex items-center gap-2"
-    >
-      <button
-        @click="addNode"
-        :disabled="isSimulating"
-        class="p-2.5 rounded-full transition-colors"
-        :class="
-          isSimulating ? 'text-zinc-300 dark:text-zinc-600 cursor-not-allowed' : 'hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
-        "
-      >
-        <Plus class="w-6 h-6" />
+    <div v-if="!isLocked" class="floating absolute left-1/2 top-3 -translate-x-1/2" role="toolbar" aria-label="Werkzeuge">
+      <button class="tool" title="Zustand hinzufügen (Doppelklick auf die Fläche)" @click="addStateInView">
+        <Plus />
+        <span>Zustand</span>
       </button>
-
-      <div class="w-px h-6 bg-zinc-200 dark:bg-zinc-700"></div>
-
       <button
-        @click="setStartState"
-        :disabled="selectedNodeIds.size === 0 || isSimulating"
-        class="p-2.5 rounded-full transition-colors"
-        :class="
-          selectedNodeIds.size > 0 && !isSimulating
-            ? 'hover:bg-green-50 dark:hover:bg-green-900/30 text-green-600 dark:text-green-400'
-            : 'text-zinc-300 dark:text-zinc-600 cursor-not-allowed'
-        "
+        class="tool"
+        :class="{ 'is-on': connection }"
+        :aria-pressed="!!connection"
+        title="Übergang erstellen (oder vom Rand eines Zustands ziehen)"
+        @click="toggleConnecting"
       >
-        <Flag class="w-6 h-6" />
+        <MoveRight />
+        <span>Übergang</span>
       </button>
-
-      <button
-        @click="toggleFinalState"
-        :disabled="selectedNodeIds.size === 0 || isSimulating"
-        class="p-2.5 rounded-full transition-colors"
-        :class="
-          selectedNodeIds.size > 0 && !isSimulating
-            ? 'hover:bg-purple-50 dark:hover:bg-purple-900/30 text-purple-600 dark:text-purple-400'
-            : 'text-zinc-300 dark:text-zinc-600 cursor-not-allowed'
-        "
-      >
-        <CircleDot class="w-6 h-6" />
+      <span class="divider"></span>
+      <button class="tool" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" :disabled="!canUndo" @click="runHistory(undo)">
+        <Undo2 />
       </button>
-
-      <button
-        @click="startConnection"
-        :disabled="selectedNodeIds.size !== 1 || isSimulating"
-        class="p-2.5 rounded-full transition-colors"
-        :class="
-          selectedNodeIds.size === 1 && !isSimulating
-            ? 'hover:bg-cyan-50 dark:hover:bg-cyan-900/30 text-cyan-600 dark:text-cyan-400'
-            : 'text-zinc-300 dark:text-zinc-600 cursor-not-allowed'
-        "
-      >
-        <ArrowRightCircle class="w-6 h-6" />
-      </button>
-
-      <div class="w-px h-6 bg-zinc-200 dark:bg-zinc-700"></div>
-
-      <button
-        @click="deleteSelected"
-        :disabled="(selectedNodeIds.size === 0 && !selectedEdgeId) || isSimulating"
-        class="p-2.5 rounded-full transition-colors"
-        :class="
-          (selectedNodeIds.size > 0 || selectedEdgeId) && !isSimulating
-            ? 'hover:bg-red-50 dark:hover:bg-red-900/30 text-red-600 dark:text-red-400'
-            : 'text-zinc-300 dark:text-zinc-600 cursor-not-allowed'
-        "
-      >
-        <Trash2 class="w-6 h-6" />
+      <button class="tool" title="Wiederholen (Strg+Umschalt+Z)" aria-label="Wiederholen" :disabled="!canRedo" @click="runHistory(redo)">
+        <Redo2 />
       </button>
     </div>
 
-    <!-- Connection Banner -->
-    <div
-      v-if="sourceNodeForEdge && !isSimulating"
-      class="absolute bottom-4 right-4 bg-gradient-to-r from-cyan-500 to-blue-500 text-white px-4 py-2 rounded-full shadow-lg z-40 text-xs font-medium flex items-center gap-2"
-    >
-      <ArrowRightCircle class="w-3 h-3" />
-      Ziel wählen (ESC = Abbruch)
+    <!-- Zoom -->
+    <div class="floating absolute bottom-3 left-3" role="group" aria-label="Ansicht">
+      <button class="tool" title="Verkleinern" aria-label="Verkleinern" @click="zoomBy(1 / 1.2)"><Minus /></button>
+      <span class="w-11 text-center text-xs tabular-nums text-muted-foreground">{{ Math.round(viewport.zoom * 100) }} %</span>
+      <button class="tool" title="Vergrößern" aria-label="Vergrößern" @click="zoomBy(1.2)"><Plus /></button>
+      <button class="tool" title="Alles anzeigen" aria-label="Alles anzeigen" @click="fitView"><Maximize /></button>
     </div>
 
-    <!-- PDA Keyboard Input Buffer -->
+    <!-- Hint for the current step -->
+    <p v-if="connection && !isLocked" class="hint" role="status">
+      {{ connection.source ? 'Zielzustand wählen, Esc bricht ab' : 'Ausgangszustand wählen, Esc bricht ab' }}
+    </p>
+    <p v-else-if="!currentProject.states.length && !isLocked" class="hint">
+      Doppelklick auf die Fläche legt einen Zustand an
+    </p>
+
+    <!-- Actions for the selection -->
     <div
-      v-if="
-        selectedEdgeId &&
-        currentProject.type === 'PDA' &&
-        pdaInputBuffer.length > 0 &&
-        !isSimulating &&
-        !pdaEditorVisible
-      "
-      class="absolute bottom-4 right-4 bg-emerald-600 text-white px-4 py-3 rounded-xl shadow-2xl z-40 border-2 border-emerald-400"
+      v-if="showBar"
+      ref="bar"
+      class="floating absolute z-20 flex-col !items-stretch"
+      :style="{ left: `${barPosition.x}px`, top: `${barPosition.y}px` }"
     >
-      <div class="flex items-center gap-3">
-        <span class="text-xs font-semibold opacity-75">Input:</span>
-        <code class="text-lg font-mono font-bold bg-emerald-700 px-3 py-1 rounded">
-          {{ pdaInputBuffer }}<span class="animate-pulse">|</span>
-        </code>
+      <div v-if="selectedTransition" class="flex items-center gap-0.5">
+        <input
+          ref="labelField"
+          :value="draft"
+          class="field h-8 text-center font-mono"
+          :class="hasDialogEditor ? 'w-28' : 'w-12'"
+          :placeholder="labelPlaceholder"
+          aria-label="Beschriftung des Übergangs"
+          autocomplete="off"
+          spellcheck="false"
+          @input="onLabelInput"
+          @compositionend="onLabelInput"
+          @keydown="onFieldKeydown"
+        />
+        <button v-if="type === 'PDA'" class="tool font-mono" title="ε einfügen" @click="insertEpsilon">ε</button>
+        <button v-if="hasDialogEditor" class="tool" title="Im Dialog bearbeiten (Doppelklick)" aria-label="Im Dialog bearbeiten" @click="openEditor(selectedTransition.id)">
+          <SlidersHorizontal />
+        </button>
+        <button v-if="hasCustomShape" class="tool" title="Form zurücksetzen" aria-label="Form zurücksetzen" @click="resetShape">
+          <RotateCcw />
+        </button>
+        <button class="tool is-danger" title="Übergang löschen (Entf)" aria-label="Übergang löschen" @click="deleteSelected">
+          <Trash2 />
+        </button>
       </div>
-      <p class="text-[10px] mt-1 opacity-75">
-        Format: input,stackTop/stackPush • Enter zum Bestätigen
+
+      <div v-else class="flex items-center gap-0.5">
+        <input
+          v-if="selectedState"
+          ref="nameField"
+          :value="selectedState.label"
+          class="field h-8 w-20 text-center"
+          aria-label="Name des Zustands"
+          autocomplete="off"
+          spellcheck="false"
+          @input="onRename"
+          @blur="finishRename"
+          @keydown="onFieldKeydown"
+        />
+        <span v-else class="px-2 text-sm text-muted-foreground">{{ selectedStates.length }} Zustände</span>
+        <button class="tool" :class="{ 'is-on': selectedStates.every((s) => s.isStart) }" :aria-pressed="selectedStates.every((s) => s.isStart)" title="Startzustand" @click="toggleStart">
+          <MoveRight />
+          <span>Start</span>
+        </button>
+        <button class="tool" :class="{ 'is-on': selectedStates.every((s) => s.isFinal) }" :aria-pressed="selectedStates.every((s) => s.isFinal)" title="Endzustand (Doppelklick)" @click="toggleFinal">
+          <CircleDot />
+          <span>Ende</span>
+        </button>
+        <button v-if="selectedState" class="tool" title="Schleife hinzufügen" @click="addTransition(selectedState.id, selectedState.id)">
+          <Spline />
+          <span>Schleife</span>
+        </button>
+        <button class="tool is-danger" title="Löschen (Entf)" aria-label="Löschen" @click="deleteSelected">
+          <Trash2 />
+        </button>
+      </div>
+
+      <p v-if="labelNote" class="px-1.5 pb-0.5 pt-1 text-xs text-destructive" role="alert">{{ labelNote }}</p>
+      <p v-else-if="selectedTransition && labelFormat" class="px-1.5 pb-0.5 pt-1 text-xs text-muted-foreground">
+        {{ labelFormat }}
       </p>
     </div>
 
-    <!-- PDA Editing Hint (buffer empty) -->
-    <div
-      v-if="
-        selectedEdgeId &&
-        currentProject.type === 'PDA' &&
-        pdaInputBuffer.length === 0 &&
-        !isSimulating &&
-        !pdaEditorVisible
-      "
-      class="absolute bottom-4 right-4 bg-emerald-600 text-white px-4 py-2 rounded-full shadow-lg z-40 text-xs font-medium flex items-center gap-2"
-    >
-      <span>+</span>
-      Tippen: a,$/aa (verwende ε für Epsilon) • Doppelklick für Editor
-    </div>
-
-    <!-- TM Keyboard Input Buffer -->
-    <div
-      v-if="
-        selectedEdgeId &&
-        currentProject.type === 'TM' &&
-        tmInputBuffer.length > 0 &&
-        !isSimulating &&
-        !tmEditorVisible
-      "
-      class="absolute bottom-4 right-4 bg-blue-600 text-white px-4 py-3 rounded-xl shadow-2xl z-40 border-2 border-blue-400"
-    >
-      <div class="flex items-center gap-3">
-        <span class="text-xs font-semibold opacity-75 flex items-center gap-1"><Settings class="w-3 h-3" /> TM Eingabe:</span>
-        <code class="text-lg font-mono font-bold bg-blue-700 px-3 py-1 rounded">
-          {{ tmInputBuffer }}<span class="animate-pulse">|</span>
-        </code>
-      </div>
-      <p class="text-[10px] mt-1 opacity-75">
-        Format: c/L • c/d • w/R • Wird automatisch übernommen
-      </p>
-    </div>
-
-    <!-- TM editing hint when buffer is empty -->
-    <div
-      v-if="
-        selectedEdgeId &&
-        currentProject.type === 'TM' &&
-        tmInputBuffer.length === 0 &&
-        !isSimulating &&
-        !tmEditorVisible
-      "
-      class="absolute bottom-4 right-4 bg-blue-600 text-white px-4 py-2 rounded-full shadow-lg z-40 text-xs font-medium flex items-center gap-2"
-    >
-      <Settings class="w-4 h-4" />
-      Tippen: c/L • c/d • w/R • Doppelklick für Editor
-    </div>
-
-    <!-- Multi-Select Counter -->
-    <div
-      v-if="selectedNodeIds.size > 0 && !isSimulating"
-      class="absolute bottom-4 left-4 bg-blue-600 text-white px-4 py-2 rounded-full shadow-lg z-40 text-xs font-bold"
-    >
-      {{ selectedNodeIds.size }} Node{{ selectedNodeIds.size > 1 ? 's' : '' }} • SHIFT+Click • Drag
-      to move all
-    </div>
-
-    <!-- Cytoscape -->
-    <div ref="cyContainer" class="w-full h-full relative z-10"></div>
-
-    <!-- PDA Transition Editor Modal -->
     <PDATransitionEditor
-      :visible="pdaEditorVisible"
+      :visible="type === 'PDA' && !!editingTransition"
       :transition="editingTransition"
-      @close="pdaEditorVisible = false; editingTransition = null"
+      @close="closeEditor"
       @save="savePDATransition"
     />
-
-    <!-- TM transition editor modal -->
     <TMTransitionEditor
-      :visible="tmEditorVisible"
+      :visible="type === 'TM' && !!editingTransition"
       :transition="editingTransition"
-      @close="tmEditorVisible = false; editingTransition = null"
+      @close="closeEditor"
       @save="saveTMTransition"
     />
   </div>
 </template>
+
+<style scoped>
+.canvas {
+  background-color: hsl(var(--background));
+  background-image: radial-gradient(circle at center, hsl(var(--grid)) 1px, transparent 1.25px);
+}
+
+.hint {
+  @apply pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-md bg-foreground px-3 py-1.5 text-sm text-background;
+}
+</style>

@@ -20,6 +20,24 @@ export interface State {
   isFinal: boolean
   /** Canvas position used by Cytoscape for rendering. */
   position: { x: number; y: number }
+  /** Side the start arrow comes from, in degrees (0 = right, 90 = below). Default: left. */
+  startAngle?: number
+}
+
+/** User-defined bend of a transition between two different states. */
+export interface CurveShape {
+  /** Offset of the control point, perpendicular to the line between the states. */
+  distance: number
+  /** Position of the control point along that line (0 = source, 1 = target). */
+  weight: number
+}
+
+/** User-defined shape of a self-loop. */
+export interface LoopShape {
+  /** Direction the loop points to, in degrees (0 = right, 90 = below). */
+  angle: number
+  /** Distance from the state's centre to the far end of the loop. */
+  size: number
 }
 
 /**
@@ -49,6 +67,10 @@ export interface Transition {
   tmWrite?: string
   /** Head movement direction — only Left or Right (no stationary "N"). */
   tmMove?: 'L' | 'R'
+
+  // -- Shape on the canvas (computed automatically while unset) --------------
+  curve?: CurveShape
+  loop?: LoopShape
 }
 
 // ---------------------------------------------------------------------------

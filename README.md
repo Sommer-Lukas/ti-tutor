@@ -9,11 +9,14 @@ Deployed on Azure Static Web Apps: https://www.stateflow.top
 ## Highlights
 
 - Interactive canvas editor for states and transitions
-- Step-by-step simulation with trace view, PDA stack visualization, and TM tape window
+- Animated simulation with playback and timeline: all paths of an NFA, the PDA stack as a pile, and the tape history of a TM
 - Batch test runner with expected accept/reject, plus TM output and head position checks
 - Rule-based validator for structural mistakes and unreachable states
 - Local persistence in browser storage
 - Optional exercise mode for guided tasks
+- Import and export of automata as JSON files
+- Optional AI chat and explanations for test results, running entirely in the browser (WebLLM on the graphics card, wllama on the processor)
+- Answers are checked against the simulator and corrected in a loop; four models to choose from
 
 ## Tech stack
 
@@ -35,8 +38,10 @@ Key modules:
 
 - src/lib/automatonSimulator.ts: simulation engine for DFA, NFA, PDA, TM
 - src/lib/automatonValidator.ts: rule checks and reachability analysis
+- src/lib/ai/: simulator facts, single-change search, definitions, prompt, answer check and the worker behind the AI chat
 - src/components/TestPanel.vue: test management and pass/fail summaries
-- src/components/SimulationTreePanel.vue: step-by-step trace UI
+- src/lib/run.ts, src/lib/playback.ts: simulation prepared for display and its timeline
+- src/components/simulation/: views of a run, one per automaton type
 
 ## Getting started
 
