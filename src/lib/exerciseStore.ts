@@ -19,6 +19,7 @@ import { ref, computed, watch } from 'vue'
 import type { AutomatonType } from './automatonTypes'
 import type { State, Transition, AutomatonProject } from './automaton'
 import { EXERCISES } from './exercises'
+import { localized } from './exerciseText'
 import type { Exercise } from './exercises'
 
 // ---------------------------------------------------------------------------
@@ -166,7 +167,8 @@ watch(
 /** The currently active exercise definition (from the catalogue). */
 export const activeExercise = computed((): Exercise | null => {
   if (!activeExerciseId.value) return null
-  return EXERCISES.find((e) => e.id === activeExerciseId.value) ?? null
+  const exercise = EXERCISES.find((e) => e.id === activeExerciseId.value)
+  return exercise ? localized(exercise) : null
 })
 
 /** Returns `true` if the user has completed the given exercise. */
@@ -284,8 +286,7 @@ export function markExerciseCompleted(exerciseId: string) {
 
 /** Returns exercises filtered by automaton type (or all if 'ALL'). */
 export function getExercisesByType(type: AutomatonType | 'ALL'): Exercise[] {
-  if (type === 'ALL') return EXERCISES
-  return EXERCISES.filter((e) => e.type === type)
+  return EXERCISES.filter((e) => type === 'ALL' || e.type === type).map(localized)
 }
 
 /** Returns overall completion statistics (total, completed, percentage). */

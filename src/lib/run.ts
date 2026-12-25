@@ -40,6 +40,8 @@ export interface Run {
   accepted: boolean
   /** The run ended early because no transition was possible. */
   blocked: boolean
+  /** Other paths were possible, and none of them accepts. */
+  isOneOfSeveralPaths: boolean
 }
 
 export function buildRun(
@@ -96,6 +98,7 @@ export function buildRun(
     input: result.input,
     frames,
     accepted: result.accepted,
+    isOneOfSeveralPaths: !!result.isOneOfSeveralPaths,
     // A Turing machine halts in a final state on purpose.
     blocked: !!last?.isStuck && !(type === 'TM' && !!end?.states.some(isFinal)),
   }

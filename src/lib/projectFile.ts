@@ -8,6 +8,7 @@
 import type { AutomatonProject, State, Transition } from './automaton'
 import type { TestCase } from './automatonStore'
 import { AUTOMATON_TYPES, type AutomatonType } from './automatonTypes'
+import { tr } from './i18n'
 
 type Fields = Record<string, unknown>
 
@@ -35,7 +36,7 @@ function readState(value: unknown): State {
       typeof value.label === 'string' &&
       isObject(value.position) &&
       areNumbers(value.position.x, value.position.y),
-    'Ein Zustand in der Datei ist unvollständig.',
+    tr('Ein Zustand in der Datei ist unvollständig.', 'A state in the file is incomplete.'),
   )
   return {
     id: value.id,
@@ -50,12 +51,12 @@ function readState(value: unknown): State {
 function readTransition(value: unknown, stateIds: Set<string>): Transition {
   check(
     isObject(value) && isText(value.id) && typeof value.symbol === 'string',
-    'Ein Übergang in der Datei ist unvollständig.',
+    tr('Ein Übergang in der Datei ist unvollständig.', 'A transition in the file is incomplete.'),
   )
   const { id, from, to, symbol, curve, loop } = value
   check(
     isText(from) && isText(to) && stateIds.has(from) && stateIds.has(to),
-    'Ein Übergang verweist auf einen Zustand, der in der Datei fehlt.',
+    tr('Ein Übergang verweist auf einen Zustand, der in der Datei fehlt.', 'A transition refers to a state that is missing from the file.'),
   )
   return {
     id,
@@ -83,7 +84,7 @@ function readTestCase(value: unknown, type: AutomatonType): ProjectFile['testCas
     isObject(value) &&
       typeof value.input === 'string' &&
       typeof value.expectedAccepted === 'boolean',
-    'Ein Testfall in der Datei ist unvollständig.',
+    tr('Ein Testfall in der Datei ist unvollständig.', 'A test case in the file is incomplete.'),
   )
   const { input, expectedAccepted, expectedOutput, tmHeadEnd } = value
   return {
@@ -104,7 +105,7 @@ export function parseProjectFile(text: string): ProjectFile {
   } catch {
     data = null
   }
-  check(isObject(data) && isObject(data.project), 'Die Datei ist kein exportierter Automat.')
+  check(isObject(data) && isObject(data.project), tr('Die Datei ist kein exportierter Automat.', 'The file is not an exported automaton.'))
 
   const { name, type, states: rawStates, transitions: rawTransitions, pdaConfig } = data.project
   const rawTests = data.testCases ?? []
@@ -115,7 +116,7 @@ export function parseProjectFile(text: string): ProjectFile {
       Array.isArray(rawStates) &&
       Array.isArray(rawTransitions) &&
       Array.isArray(rawTests),
-    'Die Datei ist kein exportierter Automat.',
+    tr('Die Datei ist kein exportierter Automat.', 'The file is not an exported automaton.'),
   )
   const automatonType = type as AutomatonType
 
@@ -126,7 +127,7 @@ export function parseProjectFile(text: string): ProjectFile {
   const ids = new Set([...stateIds, ...transitions.map((t) => t.id)])
   check(
     ids.size === states.length + transitions.length,
-    'Die Datei enthält doppelte Zustände oder Übergänge.',
+    tr('Die Datei enthält doppelte Zustände oder Übergänge.', 'The file contains duplicate states or transitions.'),
   )
 
   const stackSymbol = isObject(pdaConfig) ? pdaConfig.startStackSymbol : undefined
@@ -145,4 +146,4 @@ export function parseProjectFile(text: string): ProjectFile {
 }
 
 /** File name for an export, without characters that file systems reject. */
-export const projectFileName = (name: string) => `${name.replace(/[\\/:*?"<>|]/g, '-')}.json`
+export const fileName = (name: string, extension: string) => `${name.replace(/[\\/:*?"<>|]/g, '-')}.${extension}`

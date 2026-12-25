@@ -1,5 +1,5 @@
 <!--
-  ProjectActionsMenu.vue — Per-project menu with rename, duplicate, export and delete.
+  ProjectActionsMenu.vue — Per-project menu with rename, duplicate, share / export and delete.
 
   Only one menu can be open at a time (coordinated via `menuState`). The menu
   is teleported so the scrolling project list cannot clip it.
@@ -7,17 +7,16 @@
 
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { Copy, Download, MoreHorizontal, Pencil, Trash2 } from 'lucide-vue-next'
+import { Copy, MoreHorizontal, Pencil, Share2, Trash2 } from 'lucide-vue-next'
 import AppDialog from '@/components/AppDialog.vue'
 import {
   deleteProject,
   duplicateProject,
-  exportProject,
   renameProject,
   setCurrentProject,
 } from '@/lib/automatonStore'
 import { closeMenu, isMenuOpen, openMenu } from '@/lib/menuState'
-import { projectFileName } from '@/lib/projectFile'
+import { tr } from '@/lib/i18n'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ projectId: string; projectName: string }>()
@@ -69,12 +68,8 @@ const handleDuplicate = () => {
 
 const handleExport = () => {
   closeMenu()
-  const url = URL.createObjectURL(new Blob([exportProject(props.projectId)], { type: 'application/json' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = projectFileName(props.projectName)
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url))
+  setCurrentProject(props.projectId)
+  window.dispatchEvent(new CustomEvent('open-share-dialog'))
 }
 
 const handleDelete = () => {
@@ -117,7 +112,7 @@ onUnmounted(() => window.removeEventListener('mousedown', onWindowPress))
     type="button"
     class="icon-btn opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
     :class="{ '!opacity-100': isOpen() }"
-    :aria-label="`Aktionen für ${projectName}`"
+    :aria-label="tr(`Aktionen für ${projectName}`, `Actions for ${projectName}`)"
     aria-haspopup="menu"
     :aria-expanded="isOpen()"
     @click="toggleMenu"
@@ -127,14 +122,14 @@ onUnmounted(() => window.removeEventListener('mousedown', onWindowPress))
 
   <Teleport to="body">
     <div v-if="isOpen()" ref="menu" role="menu" class="menu" :style="position" @keydown="onMenuKeydown">
-      <button type="button" role="menuitem" @click="handleRename"><Pencil />Umbenennen</button>
-      <button type="button" role="menuitem" @click="handleDuplicate"><Copy />Duplizieren</button>
-      <button type="button" role="menuitem" @click="handleExport"><Download />Exportieren</button>
-      <button type="button" role="menuitem" class="text-destructive" @click="handleDelete"><Trash2 />Löschen</button>
+      <button type="button" role="menuitem" @click="handleRename"><Pencil />{{ tr('Umbenennen', 'Rename') }}</button>
+      <button type="button" role="menuitem" @click="handleDuplicate"><Copy />{{ tr('Duplizieren', 'Duplicate') }}</button>
+      <button type="button" role="menuitem" @click="handleExport"><Share2 />{{ tr('Teilen, Exportieren', 'Share, export') }}</button>
+      <button type="button" role="menuitem" class="text-destructive" @click="handleDelete"><Trash2 />{{ tr('Löschen', 'Delete') }}</button>
     </div>
   </Teleport>
 
-  <AppDialog :open="showRename" title="Projekt umbenennen" @close="showRename = false">
+  <AppDialog :open="showRename" :title="tr('Projekt umbenennen', 'Rename project')" @close="showRename = false">
     <form :id="`rename-${projectId}`" novalidate @submit.prevent="confirmRename">
       <label :for="`rename-field-${projectId}`" class="mb-1.5 block text-sm font-medium">Name</label>
       <input
@@ -148,29 +143,28 @@ onUnmounted(() => window.removeEventListener('mousedown', onWindowPress))
         @input="renameError = false"
         @focus="($event.target as HTMLInputElement).select()"
       />
-      <p v-if="renameError" class="mt-1.5 text-sm text-destructive">Bitte gib einen Namen ein.</p>
+      <p v-if="renameError" class="mt-1.5 text-sm text-destructive">{{ tr('Bitte gib einen Namen ein.', 'Please enter a name.') }}</p>
     </form>
     <template #footer>
-      <button type="button" class="btn btn-ghost" @click="showRename = false">Abbrechen</button>
-      <button type="submit" :form="`rename-${projectId}`" class="btn btn-primary">Speichern</button>
+      <button type="button" class="btn btn-ghost" @click="showRename = false">{{ tr('Abbrechen', 'Cancel') }}</button>
+      <button type="submit" :form="`rename-${projectId}`" class="btn btn-primary">{{ tr('Speichern', 'Save') }}</button>
     </template>
   </AppDialog>
 
-  <AppDialog :open="showDelete" title="Projekt löschen?" @close="showDelete = false">
+  <AppDialog :open="showDelete" :title="tr('Projekt löschen?', 'Delete project?')" @close="showDelete = false">
     <p class="text-sm leading-relaxed">
-      <strong class="font-semibold">{{ projectName }}</strong> wird mit allen Zuständen, Übergängen und Testfällen
-      gelöscht. Das lässt sich nicht rückgängig machen.
+      <strong class="font-semibold">{{ projectName }}</strong> {{ tr('wird mit allen Zuständen, Übergängen und Testfällen gelöscht. Das lässt sich nicht rückgängig machen.', 'will be deleted with all its states, transitions and test cases. This cannot be undone.') }}
     </p>
     <template #footer>
-      <button type="button" class="btn btn-ghost" autofocus @click="showDelete = false">Abbrechen</button>
-      <button type="button" class="btn btn-danger" @click="confirmDelete">Löschen</button>
+      <button type="button" class="btn btn-ghost" autofocus @click="showDelete = false">{{ tr('Abbrechen', 'Cancel') }}</button>
+      <button type="button" class="btn btn-danger" @click="confirmDelete">{{ tr('Löschen', 'Delete') }}</button>
     </template>
   </AppDialog>
 </template>
 
 <style scoped>
 .menu {
-  @apply fixed z-50 w-44 rounded-lg border bg-popover p-1 text-sm;
+  @apply fixed z-50 w-48 rounded-lg border bg-popover p-1 text-sm;
   box-shadow: 0 10px 28px -8px hsl(224 30% 8% / 0.3);
 }
 .menu button {

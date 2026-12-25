@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import { ArrowRight } from 'lucide-vue-next'
+import { tr } from '@/lib/i18n'
 import type { Run } from '@/lib/run'
 import { stateLabels, tapeSymbol } from '@/lib/simulationDisplay'
 
@@ -33,7 +34,7 @@ const via = (i: number) => {
         class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors"
         :class="i === index ? 'bg-accent' : ['hover:bg-muted', { 'text-muted-foreground': i > index }]"
         :aria-current="i === index ? 'step' : undefined"
-        :aria-label="`Schritt ${i}: ${via(i) ? `${via(i)}, ` : ''}${stateLabels(frame.currentState)}`"
+        :aria-label="`${tr('Schritt', 'Step')} ${i}: ${via(i) ? `${via(i)}, ` : ''}${stateLabels(frame.currentState)}`"
         @click="emit('seek', i)"
       >
         <span class="w-5 shrink-0 text-xs tabular-nums text-muted-foreground">{{ i }}</span>

@@ -10,7 +10,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 
 // -- Icon imports (lucide-vue-next) ----------------------------------------
 import {
@@ -24,6 +24,7 @@ import {
   Play,
   Plus,
   Settings,
+  Share2,
   X,
 } from 'lucide-vue-next'
 
@@ -31,6 +32,7 @@ import {
 import AppDialog from '@/components/AppDialog.vue'
 import ExplainPanel from '@/components/ExplainPanel.vue'
 import HelpDialog from '@/components/HelpDialog.vue'
+import ShareDialog from '@/components/ShareDialog.vue'
 import AppSidebar from '@/components/AppSidebar.vue'
 import EditorCanvas from '@/components/EditorCanvas.vue'
 import TestPanel from '@/components/TestPanel.vue'
@@ -39,6 +41,7 @@ import SimulationStepBar from '@/components/SimulationStepBar.vue'
 import SimulationTreePanel from '@/components/SimulationTreePanel.vue'
 import ExerciseListView from '@/components/ExerciseListView.vue'
 import DarkModeToggle from '@/components/DarkModeToggle.vue'
+import LanguageToggle from '@/components/LanguageToggle.vue'
 import SettingsDialog from '@/components/SettingsDialog.vue'
 
 // -- Store / library imports -----------------------------------------------
@@ -68,10 +71,11 @@ import type { SimulationResult } from '@/lib/automatonSimulator'
 import { usePlayback } from '@/lib/playback'
 import { buildRun, decidingStates } from '@/lib/run'
 import type { Run } from '@/lib/run'
-import { openFromAddress } from '@/lib/deepLink'
+import { openFromAddress, openSharedAutomaton } from '@/lib/deepLink'
 import { aiSettings, aiState, detectSupport, isReady, support } from '@/lib/ai/engine'
 import type { TestInput } from '@/lib/ai/facts'
-import { checkExercise } from '@/lib/ai/tutor'
+import { checkExercise, sizeOf } from '@/lib/ai/tutor'
+import { tr } from '@/lib/i18n'
 
 // ---------------------------------------------------------------------------
 // UI state
@@ -454,6 +458,14 @@ const runAllTests = () => {
   console.log(`Failed: ${testSummary.value?.failed}/${testSummary.value?.total}`)
 }
 
+/** Shown once an exercise is solved: whether it works with fewer states. */
+const sizeNote = computed(() => {
+  const size = exerciseCompleteToast.value && activeExerciseId.value ? sizeOf(activeExerciseId.value, currentProject.value) : null
+  if (!size) return ''
+  if (size.used <= size.smallest) return tr(`Mit weniger als ${size.smallest} Zuständen geht es nicht.`, `It cannot be done with fewer than ${size.smallest} states.`)
+  return tr(`Er braucht ${size.used} Zustände, es geht auch mit ${size.smallest}. Ein Fangzustand zählt nicht mit.`, `It uses ${size.used} states, but ${size.smallest} are enough. A trap state is not counted.`)
+})
+
 const toggleValidationModal = () => {
   if (!showEditor.value) return
   showValidationModal.value = !showValidationModal.value
@@ -530,18 +542,22 @@ if (typeof window !== 'undefined') {
 /** Explains why testing is not possible yet; empty when everything is ready. */
 const blockedReason = computed(() => {
   const count = validationResult.value.errors.length
-  if (count > 0) return `${count === 1 ? 'Ein Fehler verhindert' : `${count} Fehler verhindern`} den Start.`
+  if (count > 0) {
+    return count === 1
+      ? tr('Ein Fehler verhindert den Start.', 'An error prevents the start.')
+      : tr(`${count} Fehler verhindern den Start.`, `${count} errors prevent the start.`)
+  }
   const tests = isExerciseWorking.value ? exerciseTestCasesWithIds.value : currentTestCases.value
-  if (tests.length === 0) return 'Lege zuerst einen Testfall an.'
-  if (!selectedTestCase.value) return 'Wähle einen Testfall, um ihn Schritt für Schritt zu simulieren.'
+  if (tests.length === 0) return tr('Lege zuerst einen Testfall an.', 'Add a test case first.')
+  if (!selectedTestCase.value) return tr('Wähle einen Testfall, um ihn Schritt für Schritt zu simulieren.', 'Select a test case to simulate it step by step.')
   return ''
 })
 
 const validationLabel = computed(() => {
   const { errors, warnings } = validationResult.value
-  if (errors.length) return `${errors.length} Fehler`
-  if (warnings.length) return `${warnings.length} ${warnings.length === 1 ? 'Hinweis' : 'Hinweise'}`
-  return 'Gültig'
+  if (errors.length) return tr(`${errors.length} Fehler`, `${errors.length} ${errors.length === 1 ? 'error' : 'errors'}`)
+  if (warnings.length) return tr(`${warnings.length} ${warnings.length === 1 ? 'Hinweis' : 'Hinweise'}`, `${warnings.length} ${warnings.length === 1 ? 'warning' : 'warnings'}`)
+  return tr('Gültig', 'Valid')
 })
 
 const leaveExercise = () => {
@@ -551,7 +567,27 @@ const leaveExercise = () => {
 }
 
 // Pages outside the editor link to exercises and example automata.
-onMounted(openFromAddress)
+const showShare = ref(false)
+const linkError = ref('')
+const openShare = () => (showShare.value = true)
+/** Also runs when a link is pasted into the address of the open page. */
+const openLink = async () => {
+  try {
+    await openSharedAutomaton()
+  } catch (error) {
+    linkError.value = error instanceof Error ? error.message : String(error)
+  }
+}
+onMounted(async () => {
+  window.addEventListener('open-share-dialog', openShare)
+  window.addEventListener('hashchange', openLink)
+  await openFromAddress()
+  await openLink()
+})
+onUnmounted(() => {
+  window.removeEventListener('open-share-dialog', openShare)
+  window.removeEventListener('hashchange', openLink)
+})
 
 /** Programmatically opens the sidebar and dispatches a custom event to show the new-project dialog. */
 const triggerNewProject = () => {
@@ -571,21 +607,21 @@ const triggerNewProject = () => {
       <!-- The exercise list brings its own header -->
       <header
         v-if="!(exerciseModeActive && exerciseBrowsing)"
-        class="flex h-14 shrink-0 items-center gap-2 border-b bg-card px-4"
+        class="flex h-14 shrink-0 items-center gap-2 border-b bg-card px-4 max-md:gap-1 max-md:px-2"
       >
         <template v-if="showEditor">
           <button v-if="isExerciseWorking" type="button" class="btn btn-ghost -ml-1 !px-2.5" @click="leaveExercise">
-            <ArrowLeft />Aufgaben
+            <ArrowLeft /><span class="max-md:sr-only">{{ tr('Aufgaben', 'Exercises') }}</span>
           </button>
           <h1 class="min-w-0 truncate font-semibold">{{ isExerciseWorking ? activeExercise?.title : currentProject.name }}</h1>
-          <span class="shrink-0 text-sm text-muted-foreground" :title="AUTOMATON_TYPES[currentProject.type].name">
+          <span class="shrink-0 text-sm text-muted-foreground" :class="{ 'max-md:hidden': isExerciseWorking }" :title="AUTOMATON_TYPES[currentProject.type].name">
             {{ AUTOMATON_TYPES[currentProject.type].shortName }}
           </span>
           <span
             v-if="activeExerciseId && isExerciseWorking && isExerciseCompleted(activeExerciseId)"
             class="flex shrink-0 items-center gap-1 pl-2 text-sm font-medium text-success max-md:hidden"
           >
-            <Check class="h-4 w-4" />Bestanden
+            <Check class="h-4 w-4" />{{ tr('Bestanden', 'Passed') }}
           </span>
 
           <button
@@ -596,13 +632,13 @@ const triggerNewProject = () => {
               'text-destructive': validationStatus === 'error',
               'text-warning': validationStatus === 'warning',
             }"
-            title="Validierung anzeigen"
+            :title="tr('Validierung anzeigen', 'Show validation')"
             @click="toggleValidationModal"
           >
             <Check v-if="validationStatus === 'valid'" />
             <X v-else-if="validationStatus === 'error'" />
             <AlertTriangle v-else />
-            {{ validationLabel }}
+            <span class="max-md:sr-only">{{ validationLabel }}</span>
           </button>
           <button
             v-if="isExerciseWorking"
@@ -612,18 +648,22 @@ const triggerNewProject = () => {
             :aria-expanded="showExerciseDescription"
             @click="showExerciseDescription = !showExerciseDescription"
           >
-            <FileText />Aufgabe
+            <FileText /><span class="max-md:sr-only">{{ tr('Aufgabe', 'Task') }}</span>
           </button>
-          <button v-if="isExerciseWorking && aiSettings.enabled" type="button" class="tool" title="Nächster Tipp zu dieser Aufgabe" @click="showTip">
-            <Lightbulb />Tipp
+          <button v-if="isExerciseWorking && aiSettings.enabled" type="button" class="tool" :title="tr('Nächster Tipp zu dieser Aufgabe', 'Next hint for this exercise')" @click="showTip">
+            <Lightbulb /><span class="max-md:sr-only">{{ tr('Tipp', 'Hint') }}</span>
           </button>
           <button v-if="aiSettings.enabled" type="button" class="tool" :class="{ 'is-on': showsChat }" :aria-pressed="showsChat" @click="toggleChat">
-            <MessageCircle />Chat
+            <MessageCircle /><span class="max-md:sr-only">Chat</span>
           </button>
-          <button type="button" class="icon-btn" title="Bedienung" aria-label="Bedienung" @click="toggleGuideModal"><CircleHelp /></button>
+          <button type="button" class="tool" :title="tr('Als Link teilen oder als Bild, PDF oder LaTeX speichern', 'Share as a link or save as an image, PDF or LaTeX')" @click="openShare">
+            <Share2 /><span class="max-md:sr-only">{{ tr('Teilen', 'Share') }}</span>
+          </button>
+          <button type="button" class="icon-btn" :title="tr('Bedienung', 'How to use the editor')" :aria-label="tr('Bedienung', 'How to use the editor')" @click="toggleGuideModal"><CircleHelp /></button>
         </template>
-        <h1 v-else class="mr-auto text-muted-foreground">Kein Projekt geöffnet</h1>
-        <button type="button" class="icon-btn" title="Einstellungen" aria-label="Einstellungen" @click="showSettings = true"><Settings /></button>
+        <h1 v-else class="mr-auto text-muted-foreground">{{ tr('Kein Projekt geöffnet', 'No project open') }}</h1>
+        <button type="button" class="icon-btn" :title="tr('Einstellungen', 'Settings')" :aria-label="tr('Einstellungen', 'Settings')" @click="showSettings = true"><Settings /></button>
+        <LanguageToggle class="max-md:hidden" />
         <DarkModeToggle />
       </header>
 
@@ -632,17 +672,16 @@ const triggerNewProject = () => {
       <!-- No project yet -->
       <div v-else-if="!showEditor" class="flex flex-1 items-center justify-center px-6">
         <div class="max-w-md">
-          <h2 class="text-xl font-semibold">Willkommen bei Stateflow</h2>
+          <h2 class="text-xl font-semibold">{{ tr('Willkommen bei Stateflow', 'Welcome to Stateflow') }}</h2>
           <p class="mt-2 leading-relaxed text-muted-foreground">
-            Zeichne endliche Automaten, Kellerautomaten und Turingmaschinen, simuliere sie Schritt für Schritt und prüfe sie
-            mit eigenen Testfällen.
+            {{ tr('Zeichne endliche Automaten, Kellerautomaten und Turingmaschinen, simuliere sie Schritt für Schritt und prüfe sie mit eigenen Testfällen.', 'Draw finite automata, pushdown automata and Turing machines, simulate them step by step and check them with your own test cases.') }}
           </p>
           <div class="mt-5 flex flex-wrap gap-2">
-            <button type="button" class="btn btn-primary" @click="triggerNewProject"><Plus />Neuen Automaten erstellen</button>
-            <button type="button" class="btn btn-outline" @click="enterExerciseMode()">Aufgaben ansehen</button>
+            <button type="button" class="btn btn-primary" @click="triggerNewProject"><Plus />{{ tr('Neuen Automaten erstellen', 'Create a new automaton') }}</button>
+            <button type="button" class="btn btn-outline" @click="enterExerciseMode()">{{ tr('Aufgaben ansehen', 'See the exercises') }}</button>
           </div>
           <p class="mt-5 text-sm text-muted-foreground">
-            Neu in der Automatentheorie? <a class="link" href="/automaten">Grundlagen lesen</a>
+            {{ tr('Neu in der Automatentheorie?', 'New to automata theory?') }} <a class="link" :href="tr('/automaten', '/en')">{{ tr('Grundlagen lesen', 'Read the basics') }}</a>
           </p>
         </div>
       </div>
@@ -664,15 +703,15 @@ const triggerNewProject = () => {
           <section
             v-if="isExerciseWorking && showExerciseDescription"
             class="floating absolute left-3 top-16 z-30 max-h-[70%] w-[min(24rem,calc(100%-1.5rem))] flex-col !items-stretch overflow-y-auto !p-4"
-            aria-label="Aufgabenstellung"
+            :aria-label="tr('Aufgabenstellung', 'Task')"
           >
             <div class="flex items-start justify-between gap-2">
-              <h2 class="font-semibold">Aufgabenstellung</h2>
-              <button type="button" class="icon-btn -mr-1.5 -mt-1.5" aria-label="Schließen" @click="showExerciseDescription = false"><X /></button>
+              <h2 class="font-semibold">{{ tr('Aufgabenstellung', 'Task') }}</h2>
+              <button type="button" class="icon-btn -mr-1.5 -mt-1.5" :aria-label="tr('Schließen', 'Close')" @click="showExerciseDescription = false"><X /></button>
             </div>
             <p class="whitespace-pre-line text-sm leading-relaxed">{{ activeExercise?.description }}</p>
             <details v-if="activeExercise?.hint" class="mt-3 text-sm" open>
-              <summary class="cursor-pointer font-medium">Hinweis</summary>
+              <summary class="cursor-pointer font-medium">{{ tr('Hinweis', 'Hint') }}</summary>
               <p class="mt-1 leading-relaxed text-muted-foreground">{{ activeExercise.hint }}</p>
             </details>
           </section>
@@ -719,19 +758,19 @@ const triggerNewProject = () => {
         <footer class="flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t bg-card px-4 py-2.5 text-sm">
           <template v-if="!isSimulating">
             <div class="flex gap-2">
-              <button type="button" class="btn btn-primary" :disabled="!canRunTests" @click="runAllTests">Alle testen</button>
+              <button type="button" class="btn btn-primary" :disabled="!canRunTests" @click="runAllTests">{{ tr('Alle testen', 'Test all') }}</button>
               <button type="button" class="btn btn-outline" title="Start (F5)" :disabled="!canStartSimulation" @click="startSimulation">
-                <Play />Simulieren
+                <Play />{{ tr('Simulieren', 'Simulate') }}
               </button>
             </div>
             <p v-if="testSummary" class="font-medium" :class="testSummary.failed ? 'text-destructive' : 'text-success'" role="status">
-              {{ testSummary.passed }} von {{ testSummary.total }} bestanden
+              {{ tr(`${testSummary.passed} von ${testSummary.total} bestanden`, `${testSummary.passed} of ${testSummary.total} passed`) }}
             </p>
-            <p v-if="hasHiddenError">Die vorgegebenen Wörter stimmen, aber ein weiteres noch nicht. Es steht jetzt bei den Testfällen.</p>
+            <p v-if="hasHiddenError">{{ tr('Die vorgegebenen Wörter stimmen, aber ein weiteres noch nicht. Es steht jetzt bei den Testfällen.', 'The given words are right, but another one is not yet. It is now listed with the test cases.') }}</p>
             <p v-if="blockedReason && (hasValidationErrors || !testSummary)" class="text-muted-foreground">
               {{ blockedReason }}
               <button v-if="hasValidationErrors" type="button" class="font-medium text-foreground underline underline-offset-4" @click="toggleValidationModal">
-                Anzeigen
+                {{ tr('Anzeigen', 'Show') }}
               </button>
             </p>
           </template>
@@ -741,25 +780,26 @@ const triggerNewProject = () => {
       </template>
     </main>
 
-    <AppDialog :open="exerciseCompleteToast" title="Geschafft!" width="24rem" @close="exerciseCompleteToast = false">
-      <p class="text-sm">Dein Automat besteht alle Tests.</p>
+    <AppDialog :open="exerciseCompleteToast" :title="tr('Geschafft!', 'Solved!')" width="24rem" @close="exerciseCompleteToast = false">
+      <p class="text-sm">{{ tr('Dein Automat besteht alle Tests.', 'Your automaton passes all tests.') }}</p>
+      <p v-if="sizeNote" class="mt-2 text-sm leading-relaxed text-muted-foreground">{{ sizeNote }}</p>
       <template #footer>
-        <button type="button" class="btn btn-ghost" @click="exerciseCompleteToast = false">Weiter ansehen</button>
-        <button type="button" class="btn btn-primary" autofocus @click="exerciseCompleteToast = false; leaveExercise()">Zurück zu den Aufgaben</button>
+        <button type="button" class="btn btn-ghost" @click="exerciseCompleteToast = false">{{ tr('Weiter ansehen', 'Keep looking') }}</button>
+        <button type="button" class="btn btn-primary" autofocus @click="exerciseCompleteToast = false; leaveExercise()">{{ tr('Zurück zu den Aufgaben', 'Back to the exercises') }}</button>
       </template>
     </AppDialog>
 
-    <AppDialog :open="showValidationModal && showEditor" title="Validierung" width="34rem" @close="closeValidationModal">
+    <AppDialog :open="showValidationModal && showEditor" :title="tr('Validierung', 'Validation')" width="34rem" @close="closeValidationModal">
       <p v-if="validationStatus === 'valid'" class="flex items-center gap-2 text-sm">
-        <Check class="h-4 w-4 text-success" />Keine Fehler oder Hinweise gefunden.
+        <Check class="h-4 w-4 text-success" />{{ tr('Keine Fehler oder Hinweise gefunden.', 'No errors or warnings found.') }}
       </p>
       <ul v-else class="divide-y text-sm leading-relaxed">
         <li v-for="(error, i) in validationResult.errors" :key="`e${i}`" class="flex gap-2.5 py-2.5 first:pt-0">
-          <X class="mt-1 h-4 w-4 shrink-0 text-destructive" aria-label="Fehler" />
+          <X class="mt-1 h-4 w-4 shrink-0 text-destructive" :aria-label="tr('Fehler', 'Error')" />
           {{ error.message }}
         </li>
         <li v-for="(warning, i) in validationResult.warnings" :key="`w${i}`" class="flex gap-2.5 py-2.5 first:pt-0">
-          <AlertTriangle class="mt-1 h-4 w-4 shrink-0 text-warning" aria-label="Hinweis" />
+          <AlertTriangle class="mt-1 h-4 w-4 shrink-0 text-warning" :aria-label="tr('Hinweis', 'Warning')" />
           {{ warning.message }}
         </li>
       </ul>
@@ -768,5 +808,18 @@ const triggerNewProject = () => {
     <SettingsDialog :open="showSettings" @close="showSettings = false" />
 
     <HelpDialog :open="showGuideModal && showEditor" :type="currentProject.type" @close="closeGuideModal" />
+
+    <ShareDialog
+      v-if="showEditor"
+      :open="showShare"
+      :tests="isExerciseWorking ? exerciseTestCasesWithIds : currentTestCases"
+      @close="showShare = false"
+    />
+    <AppDialog :open="linkError !== ''" :title="tr('Link nicht lesbar', 'Link not readable')" @close="linkError = ''">
+      <p class="text-sm leading-relaxed">{{ linkError }}</p>
+      <template #footer>
+        <button type="button" class="btn btn-primary" autofocus @click="linkError = ''">{{ tr('Schließen', 'Close') }}</button>
+      </template>
+    </AppDialog>
   </div>
 </template>

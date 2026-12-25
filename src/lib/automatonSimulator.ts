@@ -15,6 +15,7 @@
 
 import type { State, Transition } from './automaton'
 import type { AutomatonType, TMHeadEnd } from './automatonTypes'
+import { tr } from './i18n'
 
 // ---------------------------------------------------------------------------
 // Result types
@@ -62,6 +63,8 @@ export interface SimulationResult {
   /** True when simulation failed because a required transition was missing. */
   isStuckDueToMissingTransition?: boolean
   finalStack?: string[]
+  /** PDA only: rejected although there was a choice; the steps show one of several paths. */
+  isOneOfSeveralPaths?: boolean
   finalTape?: string[]
   finalOutput?: string
 }
@@ -75,6 +78,10 @@ export interface SimulationOptions {
 // ---------------------------------------------------------------------------
 // Simulator
 // ---------------------------------------------------------------------------
+
+/** Limits for the search through the configurations of a PDA. */
+const MAX_CONFIGURATIONS = 20000
+const MAX_STACK = 300
 
 export class AutomatonSimulator {
   /** Initial stack symbol for PDA simulations (default '$'). */
@@ -107,7 +114,7 @@ export class AutomatonSimulator {
         steps: [],
         accepted: false,
         finalState: null,
-        error: 'Kein Startzustand definiert',
+        error: tr('Kein Startzustand definiert', 'No start state defined'),
       }
     }
 
@@ -117,7 +124,7 @@ export class AutomatonSimulator {
         steps: [],
         accepted: false,
         finalState: null,
-        error: 'DFA darf nur einen Startzustand haben',
+        error: tr('DFA darf nur einen Startzustand haben', 'A DFA can only have one start state'),
       }
     }
 
@@ -133,7 +140,7 @@ export class AutomatonSimulator {
 
     // PDA Simulation
     if (this.type === 'PDA') {
-      return this.simulatePDA(input, startStates[0]!, steps)
+      return this.simulatePDA(input, startStates[0]!)
     }
 
     // TM Simulation
@@ -146,7 +153,7 @@ export class AutomatonSimulator {
       steps: [],
       accepted: false,
       finalState: null,
-      error: `Automatentyp ${this.type} noch nicht implementiert`,
+      error: tr(`Automatentyp ${this.type} noch nicht implementiert`, `Automaton type ${this.type} is not implemented`),
     }
   }
 
@@ -200,7 +207,7 @@ export class AutomatonSimulator {
           steps,
           accepted: false, // STUCK = REJECTED
           finalState: currentState.id,
-          error: `Keine Transition für Symbol '${symbol}' in Zustand ${currentState.id}`,
+          error: tr(`Keine Transition für Symbol '${symbol}' in Zustand ${currentState.id}`, `No transition for symbol '${symbol}' in state ${currentState.id}`),
           isStuckDueToMissingTransition: input.slice(i).length > 0,
         }
       }
@@ -214,7 +221,7 @@ export class AutomatonSimulator {
           steps,
           accepted: false,
           finalState: null,
-          error: `Zielzustand ${transition.to} nicht gefunden`,
+          error: tr(`Zielzustand ${transition.to} nicht gefunden`, `Target state ${transition.to} not found`),
         }
       }
 
@@ -254,7 +261,7 @@ export class AutomatonSimulator {
       steps,
       accepted,
       finalState: currentState.id,
-      error: accepted ? undefined : `Endzustand ${currentState.id} ist kein akzeptierender Zustand`,
+      error: accepted ? undefined : tr(`Endzustand ${currentState.id} ist kein akzeptierender Zustand`, `State ${currentState.id} is not an accepting state`),
     }
   }
 
@@ -328,7 +335,7 @@ export class AutomatonSimulator {
           steps,
           accepted: false,
           finalState: Array.from(currentStates),
-          error: `Keine Transition für Symbol '${symbol}' von Zuständen {${Array.from(currentStates).join(', ')}}`,
+          error: tr(`Keine Transition für Symbol '${symbol}' von Zuständen {${Array.from(currentStates).join(', ')}}`, `No transition for symbol '${symbol}' from states {${Array.from(currentStates).join(', ')}}`),
         }
       }
 
@@ -370,7 +377,7 @@ export class AutomatonSimulator {
       finalState: Array.from(currentStates),
       error: accepted
         ? undefined
-        : `Keine der Endzustände {${Array.from(currentStates).join(', ')}} ist akzeptierend`,
+        : tr(`Keine der Endzustände {${Array.from(currentStates).join(', ')}} ist akzeptierend`, `None of the states {${Array.from(currentStates).join(', ')}} is accepting`),
     }
   }
 
@@ -379,13 +386,74 @@ export class AutomatonSimulator {
   // -------------------------------------------------------------------------
 
   /**
-   * Pushdown automaton simulation with stack management.
+   * A pushdown automaton may have a choice between several transitions. It
+   * accepts a word if any path does, so the search goes on where the first one
+   * fails, and the result shows the path that led to success.
+   */
+  private simulatePDA(input: string, startState: State): SimulationResult {
+    const first = this.followPDA(input, startState)
+    if (first.accepted) return first
+    const { path, hasChoice } = this.searchPDA(input, startState)
+    if (path) return this.followPDA(input, startState, path)
+    return hasChoice ? { ...first, isOneOfSeveralPaths: true } : first
+  }
+
+  /** Transitions possible in a configuration, those reading a symbol first. */
+  private pdaMoves(stateId: string, symbol: string, stackTop: string): Transition[] {
+    const moves = this.transitions.filter(
+      (t) => t.from === stateId && (t.pdaStackTop ?? '') === stackTop && (!t.pdaInput || t.pdaInput === symbol),
+    )
+    return [...moves.filter((t) => t.pdaInput), ...moves.filter((t) => !t.pdaInput)]
+  }
+
+  /** Looks for the shortest accepting path through all configurations. */
+  private searchPDA(input: string, startState: State): { path: Transition[] | null; hasChoice: boolean } {
+    interface Configuration {
+      state: string
+      read: number
+      stack: string
+      via?: Transition
+      before?: Configuration
+    }
+    const finals = new Set(this.states.filter((s) => s.isFinal).map((s) => s.id))
+    // Every symbol is one character, except perhaps a longer start symbol.
+    const start: Configuration = { state: startState.id, read: 0, stack: JSON.stringify([this.pdaStartStackSymbol]) }
+    const queue = [start]
+    const seen = new Set([`${start.state} 0 ${start.stack}`])
+    let hasChoice = false
+    for (const current of queue) {
+      const stack = JSON.parse(current.stack) as string[]
+      if (current.read === input.length && (finals.has(current.state) || !stack.length)) {
+        const path: Transition[] = []
+        for (let c: Configuration | undefined = current; c?.via; c = c.before) path.unshift(c.via)
+        return { path, hasChoice }
+      }
+      const moves = this.pdaMoves(current.state, input.charAt(current.read), stack[stack.length - 1] ?? '')
+      if (moves.length > 1) hasChoice = true
+      for (const t of moves) {
+        const next = [...(t.pdaStackTop ? stack.slice(0, -1) : stack), ...(t.pdaStackPush ?? '')]
+        const read = current.read + (t.pdaInput ? 1 : 0)
+        const configuration = { state: t.to, read, stack: JSON.stringify(next), via: t, before: current }
+        const key = `${t.to} ${read} ${configuration.stack}`
+        // ε-transitions can go on forever and pile up symbols.
+        if (seen.has(key) || seen.size >= MAX_CONFIGURATIONS || next.length > MAX_STACK) continue
+        seen.add(key)
+        queue.push(configuration)
+      }
+    }
+    return { path: null, hasChoice }
+  }
+
+  /**
+   * Runs along one path: the given one, or else the first possible transition
+   * in every step.
    *
    * Acceptance modes (both are recognised):
    *  1. **By final state** — input consumed AND machine is in a final state.
    *  2. **By empty stack** — input consumed AND the stack is empty.
    */
-  private simulatePDA(input: string, startState: State, steps: SimulationStep[]): SimulationResult {
+  private followPDA(input: string, startState: State, path?: Transition[]): SimulationResult {
+    const steps: SimulationStep[] = []
     let currentState = startState
     let remainingInput = input
     let consumedInput = ''
@@ -405,7 +473,7 @@ export class AutomatonSimulator {
     let stepCounter = 0
 
     // Process input (with possible ε-moves)
-    while (remainingInput.length > 0 || this.hasPDAEpsilonMoves(currentState.id, stack)) {
+    while (path ? stepCounter < path.length : remainingInput.length > 0 || this.hasPDAEpsilonMoves(currentState.id, stack)) {
       stepCounter++
 
       // Safety: Prevent infinite loops (max 1000 steps)
@@ -416,20 +484,14 @@ export class AutomatonSimulator {
           accepted: false,
           finalState: currentState.id,
           finalStack: stack,
-          error: 'Simulation abgebrochen: Zu viele Schritte (mögliche Endlosschleife)',
+          error: tr('Simulation abgebrochen: Zu viele Schritte (mögliche Endlosschleife)', 'Simulation stopped: too many steps (possibly an endless loop)'),
         }
       }
 
       const currentSymbol = remainingInput.length > 0 ? remainingInput[0]! : ''
       const stackTop = stack.length > 0 ? stack[stack.length - 1]! : ''
 
-      // Find applicable transitions (prioritize input over ε)
-      let transition = this.findPDATransition(currentState.id, currentSymbol, stackTop)
-
-      // If no input transition, try ε-move
-      if (!transition) {
-        transition = this.findPDATransition(currentState.id, '', stackTop)
-      }
+      const transition = path ? path[stepCounter - 1] : this.pdaMoves(currentState.id, currentSymbol, stackTop)[0]
 
       // STUCK: No transition possible
       if (!transition) {
@@ -450,7 +512,7 @@ export class AutomatonSimulator {
           accepted: false,
           finalState: currentState.id,
           finalStack: stack,
-          error: `Keine PDA-Transition für (Input: '${currentSymbol || 'ε'}', Stack-Top: '${stackTop || 'leer'}') in Zustand ${currentState.id}`,
+          error: tr(`Keine PDA-Transition für (Input: '${currentSymbol || 'ε'}', Stack-Top: '${stackTop || 'leer'}') in Zustand ${currentState.id}`, `No PDA transition for (input: '${currentSymbol || 'ε'}', stack top: '${stackTop || 'empty'}') in state ${currentState.id}`),
           isStuckDueToMissingTransition: remainingInput.length > 0,
         }
       }
@@ -471,7 +533,7 @@ export class AutomatonSimulator {
             accepted: false,
             finalState: currentState.id,
             finalStack: stack,
-            error: `Stack-Mismatch: Erwartet '${transition.pdaStackTop}', aber Stack-Top ist '${currentStackTop || 'leer'}'`,
+            error: tr(`Stack-Mismatch: Erwartet '${transition.pdaStackTop}', aber Stack-Top ist '${currentStackTop || 'leer'}'`, `Stack mismatch: expected '${transition.pdaStackTop}', but the stack top is '${currentStackTop || 'empty'}'`),
           }
         }
         stack.pop()
@@ -491,7 +553,7 @@ export class AutomatonSimulator {
         remainingInput = remainingInput.slice(1)
       }
 
-      const nextState = this.states.find((s) => s.id === transition!.to)
+      const nextState = this.states.find((s) => s.id === transition.to)
       if (!nextState) {
         return {
           input,
@@ -499,7 +561,7 @@ export class AutomatonSimulator {
           accepted: false,
           finalState: null,
           finalStack: stack,
-          error: `Zielzustand ${transition.to} nicht gefunden`,
+          error: tr(`Zielzustand ${transition.to} nicht gefunden`, `Target state ${transition.to} not found`),
         }
       }
 
@@ -539,7 +601,7 @@ export class AutomatonSimulator {
       finalStack: stack,
       error: accepted
         ? undefined
-        : `PDA rejected: Input verbraucht=${remainingInput === ''}, Endzustand=${currentState.isFinal}, Stack leer=${stack.length === 0}`,
+        : `PDA rejected: input read=${remainingInput === ''}, final state=${currentState.isFinal}, stack empty=${stack.length === 0}`,
     }
   }
 
@@ -568,7 +630,7 @@ export class AutomatonSimulator {
         steps: [],
         accepted: false,
         finalState: null,
-        error: 'TM-Testfall braucht eine erwartete Ausgabe (Expected Output).',
+        error: tr('TM-Testfall braucht eine erwartete Ausgabe (Expected Output).', 'A TM test case needs an expected output.'),
       }
     }
 
@@ -679,7 +741,7 @@ export class AutomatonSimulator {
           finalState: currentState.id,
           finalTape: [...tape],
           finalOutput,
-          error: `Keine Transition fuer Symbol '${this.normalizeBLANK(readSymbol) === '□' ? '#' : this.normalizeBLANK(readSymbol)}' in Zustand ${currentState.id}. Du benoetigst eine Transition mit Symbol '#', 'BLANK', 'epsilon', '.', oder '_' fuer Blank-Zellen!`,
+          error: tr(`Keine Transition fuer Symbol '${this.normalizeBLANK(readSymbol) === '□' ? '#' : this.normalizeBLANK(readSymbol)}' in Zustand ${currentState.id}. Du benoetigst eine Transition mit Symbol '#', 'BLANK', 'epsilon', '.', oder '_' fuer Blank-Zellen!`, `No transition for symbol '${this.normalizeBLANK(readSymbol) === '□' ? '#' : this.normalizeBLANK(readSymbol)}' in state ${currentState.id}. Blank cells need a transition with the symbol '#', 'BLANK', 'epsilon', '.' or '_'.`),
           isStuckDueToMissingTransition: true,
         }
       }
@@ -720,7 +782,7 @@ export class AutomatonSimulator {
           finalState: null,
           finalTape: [...tape],
           finalOutput,
-          error: `Zielzustand ${transition.to} nicht gefunden`,
+          error: tr(`Zielzustand ${transition.to} nicht gefunden`, `Target state ${transition.to} not found`),
         }
       }
 
@@ -793,7 +855,7 @@ export class AutomatonSimulator {
       finalState: currentState.id,
       finalTape: [...tape],
       finalOutput,
-      error: `Simulation abgebrochen: Zu viele Schritte (${MAX_STEPS}). Moegliche Endlosschleife!`,
+      error: tr(`Simulation abgebrochen: Zu viele Schritte (${MAX_STEPS}). Moegliche Endlosschleife!`, `Simulation stopped: too many steps (${MAX_STEPS}), possibly an endless loop.`),
     }
   }
 
@@ -841,15 +903,15 @@ export class AutomatonSimulator {
       const startIndex = outputLeftIndex ?? originIndex
       const endIndex = outputRightIndex ?? originIndex
       const expectedIndex = headEnd === 'end' ? endIndex : startIndex
-      const expectedLabel = headEnd === 'end' ? 'Ende' : 'Anfang'
-      return `Kopfposition stimmt nicht: erwartet ${expectedLabel} (Index ${expectedIndex}), bekommen Index ${headPosition}`
+      const expectedLabel = headEnd === 'end' ? tr('Ende', 'end') : tr('Anfang', 'start')
+      return tr(`Kopfposition stimmt nicht: erwartet ${expectedLabel} (Index ${expectedIndex}), bekommen Index ${headPosition}`, `The head is in the wrong place: expected ${expectedLabel} (index ${expectedIndex}), got index ${headPosition}`)
     }
 
     if (!outputMatches) {
-      return `Output passt nicht: erwartet "${expectedOutput}", bekommen "${finalOutput}"`
+      return tr(`Output passt nicht: erwartet "${expectedOutput}", bekommen "${finalOutput}"`, `Wrong output: expected "${expectedOutput}", got "${finalOutput}"`)
     }
 
-    return 'TM akzeptiert nicht'
+    return tr('TM akzeptiert nicht', 'The TM does not accept')
   }
 
   /**
@@ -918,26 +980,6 @@ export class AutomatonSimulator {
       const tSymbol = this.normalizeBLANK(t.symbol)
 
       return tSymbol === normalizedReadSymbol
-    })
-  }
-
-  /** Finds the PDA transition for the given state, input symbol, and stack top. */
-  private findPDATransition(
-    stateId: string,
-    input: string,
-    stackTop: string,
-  ): Transition | undefined {
-    // Normalize empty string to epsilon for comparison
-    const normalizedInput = input === '' ? '' : input
-    const normalizedStackTop = stackTop === '' ? '' : stackTop
-
-    return this.transitions.find((t) => {
-      if (t.from !== stateId) return false
-
-      const tInput = t.pdaInput === undefined ? '' : t.pdaInput
-      const tStackTop = t.pdaStackTop === undefined ? '' : t.pdaStackTop
-
-      return tInput === normalizedInput && tStackTop === normalizedStackTop
     })
   }
 

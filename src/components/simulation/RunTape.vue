@@ -7,6 +7,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { Run } from '@/lib/run'
 import { stateLabel, tapeSymbol } from '@/lib/simulationDisplay'
+import { tr } from '@/lib/i18n'
 
 const props = defineProps<{ run: Run; index: number }>()
 const emit = defineEmits<{ seek: [step: number] }>()
@@ -86,7 +87,7 @@ watch(() => props.index, follow)
         class="absolute left-0 block w-full text-left text-[0.8125rem] transition-colors"
         :class="[row.step === index ? 'bg-accent' : 'hover:bg-muted', { 'opacity-40': row.step > index }]"
         :style="{ top: `${row.step * ROW}px`, height: `${ROW}px` }"
-        :aria-label="`Schritt ${row.step}: ${row.state}, Band ${row.tape}`"
+        :aria-label="tr(`Schritt ${row.step}: ${row.state}, Band ${row.tape}`, `Step ${row.step}: ${row.state}, tape ${row.tape}`)"
         :aria-current="row.step === index ? 'step' : undefined"
         @click="emit('seek', row.step)"
       >

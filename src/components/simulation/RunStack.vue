@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Run } from '@/lib/run'
+import { tr } from '@/lib/i18n'
 
 const props = defineProps<{ run: Run; index: number }>()
 
@@ -15,8 +16,8 @@ const shown = computed(() => items.value.slice(hidden.value).reverse())
 </script>
 
 <template>
-  <section class="flex w-28 shrink-0 flex-col border-r px-4 py-3" aria-label="Keller">
-    <h3 class="text-xs text-muted-foreground">Keller</h3>
+  <section class="flex w-28 shrink-0 flex-col border-r px-4 py-3" :aria-label="tr('Keller', 'Stack')">
+    <h3 class="text-xs text-muted-foreground">{{ tr('Keller', 'Stack') }}</h3>
     <div class="flex min-h-0 flex-1 flex-col justify-end pt-3">
       <TransitionGroup name="stack" tag="ol" class="relative font-mono">
         <li
@@ -24,14 +25,14 @@ const shown = computed(() => items.value.slice(hidden.value).reverse())
           :key="item.id"
           class="mb-1 flex h-8 w-full items-center justify-center rounded border bg-card"
           :class="{ 'border-primary bg-primary font-semibold text-primary-foreground': i === 0 }"
-          :aria-label="i === 0 ? `${item.symbol}, oben` : undefined"
+          :aria-label="i === 0 ? tr(`${item.symbol}, oben`, `${item.symbol}, top`) : undefined"
         >
           {{ item.symbol }}
         </li>
       </TransitionGroup>
       <p v-if="hidden" class="py-1 text-center text-xs text-muted-foreground">+ {{ hidden }} darunter</p>
       <div class="border-t-2 border-foreground pt-1.5 text-center text-xs text-muted-foreground">
-        {{ items.length ? 'Boden' : 'leer' }}
+        {{ items.length ? tr('Boden', 'Bottom') : tr('leer', 'empty') }}
       </div>
     </div>
   </section>

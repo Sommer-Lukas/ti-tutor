@@ -11,6 +11,7 @@ import type { AutomatonProject, State } from '../automaton'
 import { AutomatonSimulator } from '../automatonSimulator'
 import type { SimulationResult } from '../automatonSimulator'
 import type { AutomatonType, TMHeadEnd } from '../automatonTypes'
+import { tr } from '../i18n'
 
 export type Automaton = Pick<AutomatonProject, 'type' | 'states' | 'transitions' | 'pdaConfig'>
 
@@ -44,8 +45,8 @@ export interface Facts {
 
 const TRACE_LIMIT = 14
 
-export const word = (input: string) => (input === '' ? 'ε (leeres Wort)' : `„${input}“`)
-const verdict = (accepted: boolean) => (accepted ? 'akzeptiert' : 'abgelehnt')
+export const word = (input: string) => (input === '' ? tr('ε (leeres Wort)', 'ε (empty word)') : tr(`„${input}“`, `“${input}”`))
+const verdict = (accepted: boolean) => (accepted ? tr('akzeptiert', 'accepted') : tr('abgelehnt', 'rejected'))
 const showBlank = (text: string) => text.replace(/□/g, '#')
 
 const simulatorFor = (a: Automaton) =>
@@ -74,36 +75,40 @@ function reasonOf(a: Automaton, result: SimulationResult, test: TestInput, trace
   const last = result.steps[result.steps.length - 1]
   const end = trace[trace.length - 1]
   const finals = a.states.filter((s) => s.isFinal).map((s) => s.label)
-  const finalsText = finals.length ? `Endzustände: ${finals.join(', ')}.` : 'Es gibt keinen Endzustand.'
+  const finalsText = finals.length ? tr(`Endzustände: ${finals.join(', ')}.`, `Final states: ${finals.join(', ')}.`) : tr('Es gibt keinen Endzustand.', 'There is no final state.')
   if (!last || !end) return result.error ?? ''
   const endsInFinal = end.stateIds.some((id) => a.states.find((s) => s.id === id)?.isFinal)
 
   if (a.type === 'DFA' || a.type === 'NFA') {
     if (last.remainingInput !== '') {
       const symbol = last.remainingInput.charAt(0)
-      const missing = `In ${end.label} fehlt ein Übergang für „${symbol}“, deshalb bleibt der Automat dort stehen.`
+      const missing = tr(`In ${end.label} fehlt ein Übergang für „${symbol}“, deshalb bleibt der Automat dort stehen.`, `In ${end.label} there is no transition for “${symbol}”, so the automaton stops there.`)
       return test.expectedAccepted
         ? missing
-        : `${missing} Das Ablehnen ist richtig, aber der Automat muss jedes Wort vollständig lesen können. Dafür braucht ${end.label} einen Übergang für „${symbol}“.`
+        : tr(`${missing} Das Ablehnen ist richtig, aber der Automat muss jedes Wort vollständig lesen können. Dafür braucht ${end.label} einen Übergang für „${symbol}“.`, `${missing} Rejecting is right, but the automaton must be able to read every word completely. For that, ${end.label} needs a transition for “${symbol}”.`)
     }
     if (result.accepted) {
-      return `Das Wort ist vollständig gelesen und der Automat steht in ${end.label}. ${a.type === 'NFA' ? 'Darunter ist ein Endzustand.' : 'Das ist ein Endzustand.'}`
+      return tr(`Das Wort ist vollständig gelesen und der Automat steht in ${end.label}. ${a.type === 'NFA' ? 'Darunter ist ein Endzustand.' : 'Das ist ein Endzustand.'}`, `The word has been read completely and the automaton is in ${end.label}. ${a.type === 'NFA' ? 'One of them is a final state.' : 'That is a final state.'}`)
     }
-    return `Das Wort ist vollständig gelesen, aber der Automat steht in ${end.label} und das ist kein Endzustand. ${finalsText}`
+    return tr(`Das Wort ist vollständig gelesen, aber der Automat steht in ${end.label} und das ist kein Endzustand. ${finalsText}`, `The word has been read completely, but the automaton is in ${end.label}, which is not a final state. ${finalsText}`)
   }
 
   if (a.type === 'PDA') {
-    const stack = [...(last.stack ?? [])].reverse().join('') || 'leer'
-    const rest = last.remainingInput || 'nichts'
-    return `Der Automat endet in ${end.label} (${endsInFinal ? 'Endzustand' : 'kein Endzustand'}). Noch nicht gelesen: ${rest}. Keller von oben nach unten: ${stack}. ${finalsText}`
+    const stack = [...(last.stack ?? [])].reverse().join('') || tr('leer', 'empty')
+    const rest = last.remainingInput || tr('nichts', 'nothing')
+    const paths = result.isOneOfSeveralPaths ? tr('Alle möglichen Wege wurden geprüft, keiner akzeptiert. Einer davon: ', 'All possible paths were checked and none accepts. One of them: ') : ''
+    return tr(`${paths}Der Automat endet in ${end.label} (${endsInFinal ? 'Endzustand' : 'kein Endzustand'}). Noch nicht gelesen: ${rest}. Keller von oben nach unten: ${stack}. ${finalsText}`, `${paths}The automaton ends in ${end.label} (${endsInFinal ? 'a final state' : 'not a final state'}). Not read yet: ${rest}. Stack from top to bottom: ${stack}. ${finalsText}`)
   }
 
   const tape = showBlank((result.finalTape ?? last.tape ?? []).join('')).replace(/^#+|#+$/g, '')
   return [
-    `Die Maschine hält in ${end.label} (${endsInFinal ? 'Endzustand' : 'kein Endzustand'}).`,
-    `Band am Ende: ${tape || 'leer'}, erwartet: ${test.expectedOutput || 'leer'}.`,
+    tr(`Die Maschine hält in ${end.label} (${endsInFinal ? 'Endzustand' : 'kein Endzustand'}).`, `The machine halts in ${end.label} (${endsInFinal ? 'a final state' : 'not a final state'}).`),
+    tr(
+      `Band am Ende: ${tape || 'leer'}, erwartet: ${test.expectedOutput || 'leer'}.`,
+      `Tape at the end: ${tape || 'empty'}, expected: ${test.expectedOutput || 'empty'}.`,
+    ),
     // The simulator's message about a wrong output would only repeat the line above.
-    result.error?.startsWith('Output passt nicht') ? '' : showBlank(result.error ?? ''),
+    /^(Output passt nicht|Wrong output)/.test(result.error ?? '') ? '' : showBlank(result.error ?? ''),
   ]
     .filter(Boolean)
     .join(' ')
@@ -132,22 +137,26 @@ export function collectFacts(a: Automaton, test: TestInput): Facts {
   }
 }
 
-const TYPE_NAMES: Record<AutomatonType, string> = {
-  DFA: 'deterministischer endlicher Automat (DEA)',
-  NFA: 'nichtdeterministischer endlicher Automat (NEA)',
-  PDA: 'Kellerautomat, Übergänge als (Eingabe,Kellerspitze)/Push',
-  TM: 'Turingmaschine, Übergänge als Lesen/Schreiben oder Lesen/Kopfbewegung, # ist leer',
-}
+const typeName = (type: AutomatonType) =>
+  ({
+    DFA: tr('deterministischer endlicher Automat (DEA)', 'deterministic finite automaton (DFA)'),
+    NFA: tr('nichtdeterministischer endlicher Automat (NEA)', 'nondeterministic finite automaton (NFA)'),
+    PDA: tr('Kellerautomat, Übergänge als (Eingabe,Kellerspitze)/Push', 'pushdown automaton, transitions as (input,stack top)/push'),
+    TM: tr(
+      'Turingmaschine, Übergänge als Lesen/Schreiben oder Lesen/Kopfbewegung, # ist leer',
+      'Turing machine, transitions as read/write or read/head movement, # is blank',
+    ),
+  })[type]
 
 /** The automaton as text for the model. */
 export function describeAutomaton(a: Automaton): string {
-  const names = (list: State[]) => list.map((s) => s.label).join(', ') || 'keine'
+  const names = (list: State[]) => list.map((s) => s.label).join(', ') || tr('keine', 'none')
   return [
-    `Typ: ${TYPE_NAMES[a.type]}`,
-    `Zustände: ${names(a.states)}`,
-    `Startzustand: ${names(a.states.filter((s) => s.isStart))}`,
-    `Endzustände: ${names(a.states.filter((s) => s.isFinal))}`,
-    'Übergänge:',
+    tr(`Typ: ${typeName(a.type)}`, `Type: ${typeName(a.type)}`),
+    tr(`Zustände: ${names(a.states)}`, `States: ${names(a.states)}`),
+    tr(`Startzustand: ${names(a.states.filter((s) => s.isStart))}`, `Start state: ${names(a.states.filter((s) => s.isStart))}`),
+    tr(`Endzustände: ${names(a.states.filter((s) => s.isFinal))}`, `Final states: ${names(a.states.filter((s) => s.isFinal))}`),
+    tr('Übergänge:', 'Transitions:'),
     ...a.transitions.map(
       (t) =>
         `${labelOf(a.states, t.from)} --${showBlank(getTransitionLabel(t, a.type)) || '?'}--> ${labelOf(a.states, t.to)}`,
@@ -158,16 +167,16 @@ export function describeAutomaton(a: Automaton): string {
 export const describeTrace = (facts: Facts) =>
   (facts.shortened ? '… ' : '') +
   facts.trace.map((s, i) => (s.via && (i || facts.shortened) ? `--${s.via}--> ${s.label}` : s.label)).join(' ') +
-  (facts.missing ? ` --${facts.missing}--> kein Übergang` : '')
+  (facts.missing ? tr(` --${facts.missing}--> kein Übergang`, ` --${facts.missing}--> no transition`) : '')
 
 export const describeFacts = (facts: Facts) =>
   [
-    `Wort: ${word(facts.test.input)}`,
+    tr(`Wort: ${word(facts.test.input)}`, `Word: ${word(facts.test.input)}`),
     facts.accepted === facts.test.expectedAccepted
-      ? `Ergebnis: ${verdict(facts.accepted)}, das ist richtig.${facts.passed ? '' : ' Der Test schlägt trotzdem fehl, siehe Grund.'}`
-      : `Ergebnis: ${verdict(facts.accepted)}, es müsste aber ${verdict(facts.test.expectedAccepted)} werden.`,
-    `Ablauf: ${describeTrace(facts)}`,
-    `Grund: ${facts.reason}`,
+      ? tr(`Ergebnis: ${verdict(facts.accepted)}, das ist richtig.${facts.passed ? '' : ' Der Test schlägt trotzdem fehl, siehe Grund.'}`, `Result: ${verdict(facts.accepted)}, which is right.${facts.passed ? '' : ' The test still fails, see the reason.'}`)
+      : tr(`Ergebnis: ${verdict(facts.accepted)}, es müsste aber ${verdict(facts.test.expectedAccepted)} werden.`, `Result: ${verdict(facts.accepted)}, but it should be ${verdict(facts.test.expectedAccepted)}.`),
+    tr(`Ablauf: ${describeTrace(facts)}`, `Run: ${describeTrace(facts)}`),
+    tr(`Grund: ${facts.reason}`, `Reason: ${facts.reason}`),
   ].join('\n')
 
 /** Transitions a DFA lacks to be complete, as "q2 mit b". */
@@ -176,7 +185,7 @@ export function missingMoves(a: Automaton): string[] {
   return a.states.flatMap((s) =>
     alphabet
       .filter((c) => !a.transitions.some((t) => t.from === s.id && t.symbol === c))
-      .map((c) => `${s.label} mit ${c}`),
+      .map((c) => tr(`${s.label} mit ${c}`, `${s.label} with ${c}`)),
   )
 }
 
@@ -232,8 +241,8 @@ export function exampleWords(a: Automaton, count = 6): Examples | null {
   return result
 }
 
-export const listWords = (words: string[]) => words.map((w) => w || 'ε').join(', ') || 'keine gefunden'
+export const listWords = (words: string[]) => words.map((w) => w || 'ε').join(', ') || tr('keine gefunden', 'none found')
 
 /** Questions about the whole language rather than one word. */
 export const asksForLanguage = (question: string) =>
-  /was (macht|tut|akzeptiert|erkennt)|sprache|welche w(ö|oe)rter|beispiel/i.test(question)
+  /was (macht|tut|akzeptiert|erkennt)|sprache|welche w(ö|oe)rter|beispiel|what does (it|the|this|my) .*(do|accept|recogni[sz]e)|language|which words|example/i.test(question)

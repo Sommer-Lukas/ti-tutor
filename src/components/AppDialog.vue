@@ -6,6 +6,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
+import { tr } from '@/lib/i18n'
 
 const props = withDefaults(defineProps<{ open: boolean; title: string; width?: string }>(), {
   width: '28rem',
@@ -42,7 +43,7 @@ const onPress = (e: MouseEvent) => {
       <div class="flex max-h-[85vh] flex-col">
         <header class="flex items-center justify-between gap-4 px-5 pb-2 pt-4">
           <h2 class="text-base font-semibold">{{ title }}</h2>
-          <button type="button" class="icon-btn -mr-1.5" aria-label="Schließen" @click="emit('close')"><X /></button>
+          <button type="button" class="icon-btn -mr-1.5" :aria-label="tr('Schließen', 'Close')" @click="emit('close')"><X /></button>
         </header>
         <div class="min-h-0 overflow-y-auto px-5 pb-5 pt-1"><slot /></div>
         <footer v-if="$slots.footer" class="flex justify-end gap-2 border-t px-5 py-3"><slot name="footer" /></footer>

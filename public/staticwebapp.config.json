@@ -8,6 +8,7 @@
     "Cross-Origin-Embedder-Policy": "require-corp"
   },
   "mimeTypes": {
-    ".wasm": "application/wasm"
+    ".wasm": "application/wasm",
+    ".webmanifest": "application/manifest+json"
   }
 }

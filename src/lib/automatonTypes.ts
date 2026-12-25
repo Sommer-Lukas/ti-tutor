@@ -9,6 +9,8 @@
  * and the simulation engine.
  */
 
+import { tr } from './i18n'
+
 // ---------------------------------------------------------------------------
 // Core type aliases
 // ---------------------------------------------------------------------------
@@ -112,8 +114,12 @@ export interface ValidationWarning {
 export const AUTOMATON_TYPES: Record<AutomatonType, AutomatonTypeConfig> = {
   DFA: {
     id: 'DFA',
-    name: 'Deterministischer Endlicher Automat',
-    shortName: 'DEA',
+    get name() {
+      return tr('Deterministischer Endlicher Automat', 'Deterministic finite automaton')
+    },
+    get shortName() {
+      return tr('DEA', 'DFA')
+    },
     description:
       'Genau EIN Startzustand, pro Zustand und Symbol maximal EINE ausgehende Transition',
     rules: {
@@ -148,8 +154,12 @@ export const AUTOMATON_TYPES: Record<AutomatonType, AutomatonTypeConfig> = {
 
   NFA: {
     id: 'NFA',
-    name: 'Nichtdeterministischer Endlicher Automat',
-    shortName: 'NEA',
+    get name() {
+      return tr('Nichtdeterministischer Endlicher Automat', 'Nondeterministic finite automaton')
+    },
+    get shortName() {
+      return tr('NEA', 'NFA')
+    },
     description:
       'Mehrere Startzustände möglich, mehrere Transitionen pro Symbol erlaubt, keine ε-Übergänge',
     rules: {
@@ -184,7 +194,9 @@ export const AUTOMATON_TYPES: Record<AutomatonType, AutomatonTypeConfig> = {
 
   PDA: {
     id: 'PDA',
-    name: 'Kellerautomat',
+    get name() {
+      return tr('Kellerautomat', 'Pushdown automaton')
+    },
     shortName: 'PDA',
     description: 'Automat mit zusätzlichem Stack-Speicher',
     rules: {
@@ -219,7 +231,9 @@ export const AUTOMATON_TYPES: Record<AutomatonType, AutomatonTypeConfig> = {
 
   TM: {
     id: 'TM',
-    name: 'Turing-Maschine',
+    get name() {
+      return tr('Turing-Maschine', 'Turing machine')
+    },
     shortName: 'TM',
     description: 'Universal-Computer mit beschreibbarem Band',
     rules: {

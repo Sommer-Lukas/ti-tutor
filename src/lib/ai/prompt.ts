@@ -2,6 +2,7 @@
 
 import { describeAutomaton, describeFacts, listWords, missingMoves } from './facts'
 import type { Automaton, Examples, Facts } from './facts'
+import { tr } from '../i18n'
 import { definitionsFor } from './glossary'
 import { commonState } from './repair'
 import type { Repair } from './repair'
@@ -41,7 +42,7 @@ const MAX_AUTOMATON_CHARS = 3500
 const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max)}\n…`)
 
 /** Small models recite whatever they are given, so changes are only mentioned on request. */
-const ASKS_FOR_HELP = /tipp|hilf|hinweis|lös|korr|änder|repar|fehlt|verbesser|richtig|anders|fix|hint|help/i
+const ASKS_FOR_HELP = /tipp|hilf|hinweis|lös|korr|änder|repar|fehlt|verbesser|richtig|anders|fix|hint|help|solve|correct|chang|wrong|missing|improve/i
 
 function repairText({ repairs, exercise, automaton, facts, history }: PromptInput): string {
   const question = history[history.length - 1]?.content ?? ''
@@ -49,12 +50,15 @@ function repairText({ repairs, exercise, automaton, facts, history }: PromptInpu
   if (exercise) {
     const id = commonState(repairs)
     const label = automaton.states.find((s) => s.id === id)?.label
-    return label ? `Geprüfter Tipp: Das Problem liegt bei Zustand ${label}.` : ''
+    return label ? tr(`Geprüfter Tipp: Das Problem liegt bei Zustand ${label}.`, `Verified hint: the problem is at state ${label}.`) : ''
   }
   const { passed, total } = repairs[0]!
   const options = repairs.slice(0, 3).map((r) => r.text)
-  const intro = options.length > 1 ? 'Mögliche einzelne Änderungen' : 'Mögliche Änderung'
-  return `${intro}, mit der ${passed} von ${total} Tests bestehen: ${options.join('; oder: ')}.`
+  const isOne = options.length === 1
+  return tr(
+    `${isOne ? 'Mögliche Änderung' : 'Mögliche einzelne Änderungen'}, mit der ${passed} von ${total} Tests bestehen: ${options.join('; oder: ')}.`,
+    `${isOne ? 'Possible change' : 'Possible single changes'} with which ${passed} of ${total} tests pass: ${options.join('; or: ')}.`,
+  )
 }
 
 export function buildPrompt(input: PromptInput): PromptMessage[] {
@@ -62,26 +66,38 @@ export function buildPrompt(input: PromptInput): PromptMessage[] {
   const question = history[history.length - 1]?.content ?? ''
   const definitions = definitionsFor(question)
   const system = [
-    'Du bist Tutor für Automatentheorie und hilfst Studierenden. Antworte auf Deutsch, in höchstens vier kurzen Sätzen, ohne Formatierung.',
-    'Die folgenden Angaben hat ein Simulator berechnet, sie stimmen. Erfinde keine Zustände, Übergänge oder Ergebnisse. Wenn die Angaben für eine Frage zum Automaten nicht reichen, sage das.',
+    tr(
+      'Du bist Tutor für Automatentheorie und hilfst Studierenden. Antworte auf Deutsch, in höchstens vier kurzen Sätzen, ohne Formatierung.',
+      'You are a tutor for automata theory and help students. Answer in English, in at most four short sentences, without formatting.',
+    ),
+    tr(
+      'Die folgenden Angaben hat ein Simulator berechnet, sie stimmen. Erfinde keine Zustände, Übergänge oder Ergebnisse. Wenn die Angaben für eine Frage zum Automaten nicht reichen, sage das.',
+      'A simulator computed the following facts, and they are correct. Do not invent states, transitions or results. If the facts are not enough to answer a question about the automaton, say so.',
+    ),
     exercise
-      ? 'Die Person löst gerade eine Aufgabe. Gib Denkanstöße, verrate aber nicht die Lösung.'
+      ? tr(
+          'Die Person löst gerade eine Aufgabe. Gib Denkanstöße, verrate aber nicht die Lösung.',
+          'The person is solving an exercise. Give food for thought, but do not reveal the solution.',
+        )
       : '',
-    exercise ? `AUFGABE\n${exercise.title}: ${clip(exercise.description, 900)}` : '',
-    `AUTOMAT\n${clip(describeAutomaton(automaton), MAX_AUTOMATON_CHARS)}`,
+    exercise ? `${tr('AUFGABE', 'EXERCISE')}\n${exercise.title}: ${clip(exercise.description, 900)}` : '',
+    `${tr('AUTOMAT', 'AUTOMATON')}\n${clip(describeAutomaton(automaton), MAX_AUTOMATON_CHARS)}`,
     extraFacts.length
-      ? `Die Frage betrifft ${extraFacts.map((f) => `\n${describeRun(f)}`).join('\n')}`
+      ? `${tr('Die Frage betrifft', 'The question is about')} ${extraFacts.map((f) => `\n${describeRun(f)}`).join('\n')}`
       : facts && `TEST\n${describeFacts(facts)}`,
-    automaton.type === 'DFA' && /vollständig|fehl|fangzust|falle|senke/i.test(question)
-      ? `FEHLENDE ÜBERGÄNGE\n${missingMoves(automaton).join(', ') || 'keine, der Automat ist vollständig'}`
+    automaton.type === 'DFA' && /vollständig|fehl|fangzust|falle|senke|complete|missing|trap|sink|dead state/i.test(question)
+      ? `${tr('FEHLENDE ÜBERGÄNGE', 'MISSING TRANSITIONS')}\n${missingMoves(automaton).join(', ') || tr('keine, der Automat ist vollständig', 'none, the automaton is complete')}`
       : '',
-    definitions.length ? `DEFINITIONEN\n${definitions.join('\n')}` : '',
+    definitions.length ? `${tr('DEFINITIONEN', 'DEFINITIONS')}\n${definitions.join('\n')}` : '',
     examples
-      ? `KÜRZESTE WÖRTER\nAkzeptiert: ${listWords(examples.accepted)}\nAbgelehnt: ${listWords(examples.rejected)}\nBeschreibe höchstens, was diesen Wörtern gemeinsam ist, und nenne es eine Vermutung.`
+      ? tr(
+          `KÜRZESTE WÖRTER\nAkzeptiert: ${listWords(examples.accepted)}\nAbgelehnt: ${listWords(examples.rejected)}\nBeschreibe höchstens, was diesen Wörtern gemeinsam ist, und nenne es eine Vermutung.`,
+          `SHORTEST WORDS\nAccepted: ${listWords(examples.accepted)}\nRejected: ${listWords(examples.rejected)}\nAt most, describe what these words have in common, and call it a guess.`,
+        )
       : '',
     repairText(input),
     input.corrections?.length
-      ? `BESONDERS WICHTIG, das wird oft falsch gesagt:\n${input.corrections.join('\n')}`
+      ? `${tr('BESONDERS WICHTIG, das wird oft falsch gesagt:', 'ESPECIALLY IMPORTANT, this is often stated wrongly:')}\n${input.corrections.join('\n')}`
       : '',
   ]
     .filter(Boolean)
@@ -102,7 +118,7 @@ export function buildPrompt(input: PromptInput): PromptMessage[] {
 
 /** For words without an expectation, only what happened counts. */
 const describeRun = (facts: Facts) =>
-  describeFacts(facts).replace(/^(Ergebnis: \p{L}+).*$/mu, '$1')
+  describeFacts(facts).replace(/^((?:Ergebnis|Result): \p{L}+).*$/mu, '$1')
 
 /** Removes the reasoning some models start with, and markup. */
 export const cleanAnswer = (answer: string) =>

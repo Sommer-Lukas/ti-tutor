@@ -8,6 +8,8 @@
  */
 
 import type { State, Transition } from './automaton'
+import { layout } from './layout'
+import { tr } from './i18n'
 
 export type Compare = 'min' | 'max' | 'exact' | 'multiple'
 
@@ -82,15 +84,15 @@ export function parsePattern(source: string): Expression {
     const symbol = symbols[at++]!
     if (symbol === '(') {
       const inner = parseChoice()
-      if (symbols[at++] !== ')') throw new LanguageError('In der Form fehlt eine schließende Klammer.')
+      if (symbols[at++] !== ')') throw new LanguageError(tr('In der Form fehlt eine schließende Klammer.', 'A closing bracket is missing in the form.'))
       return inner
     }
-    if ('*+?'.includes(symbol)) throw new LanguageError(`Vor „${symbol}“ muss in der Form ein Zeichen stehen.`)
+    if ('*+?'.includes(symbol)) throw new LanguageError(tr(`Vor „${symbol}“ muss in der Form ein Zeichen stehen.`, `In the form, there must be a symbol before “${symbol}”.`))
     if (symbol === 'ε') return EMPTY
     return symbol === '.' ? ANY : { op: 'symbol', symbol }
   }
   const result = parseChoice()
-  if (at < symbols.length) throw new LanguageError('In der Form ist eine Klammer zu viel.')
+  if (at < symbols.length) throw new LanguageError(tr('In der Form ist eine Klammer zu viel.', 'There is one bracket too many in the form.'))
   return result
 }
 
@@ -250,7 +252,7 @@ export function smallestTable(machine: Machine, alphabet: string[]): Table {
       alphabet.map((symbol) => {
         const target = machine.step(states[i]!, symbol)
         if (!ids.has(target)) {
-          if (states.length >= MAX_STATES) throw new LanguageError('Dafür wären zu viele Zustände nötig.')
+          if (states.length >= MAX_STATES) throw new LanguageError(tr('Dafür wären zu viele Zustände nötig.', 'This would need too many states.'))
           ids.set(target, states.length)
           states.push(target)
         }
@@ -296,94 +298,19 @@ export function smallestTable(machine: Machine, alphabet: string[]): Table {
   return result
 }
 
-const COLUMN = 170
-const ROW = 150
-
-type Cell = [column: number, row: number]
-
-/** How hard a drawing is to read: crossing lines and lines through states or their loops count most. */
-function clutter(cells: Cell[], lines: [number, number][], hasLoop: boolean[]): number {
-  const side = (a: Cell, b: Cell, c: Cell) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
-  let score = 0
-  lines.forEach(([from, to], i) => {
-    const [a, b] = [cells[from]!, cells[to]!]
-    const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
-    const length = Math.hypot(dx, dy)
-    score += length
-    cells.forEach((c, s) => {
-      if (s === from || s === to) return
-      const along = ((c[0] - a[0]) * dx + (c[1] - a[1]) * dy) / length ** 2
-      const away = Math.abs(dx * (c[1] - a[1]) - dy * (c[0] - a[0])) / length
-      if (along > 0 && along < 1 && away < (hasLoop[s] ? 0.8 : 0.3)) score += 6
-    })
-    for (const [from2, to2] of lines.slice(i + 1)) {
-      if ([from2, to2].some((s) => s === from || s === to)) continue
-      const [c, d] = [cells[from2]!, cells[to2]!]
-      if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) score += 10
-    }
-  })
-  return score
-}
-
-/** The search below takes too long for larger automata. */
-const MAX_ARRANGED = 14
-
-/** Moves single states to free places as long as the drawing gets clearer. The start stays on the left. */
-function arrange(cells: Cell[], lines: [number, number][], hasLoop: boolean[]): Cell[] {
-  if (cells.length > MAX_ARRANGED) return cells
-  const columns = Math.max(...cells.map((c) => c[0]))
-  const rows = cells.map((c) => c[1])
-  let best = cells
-  let least = clutter(best, lines, hasLoop)
-  for (let improved = true; improved; ) {
-    improved = false
-    for (let s = 1; s < cells.length; s++) {
-      for (let column = 1; column <= columns + 1; column++) {
-        for (let row = Math.min(...rows) - 1; row <= Math.max(...rows) + 1; row += 0.5) {
-          if (best.some((c, i) => i !== s && c[0] === column && Math.abs(c[1] - row) < 1)) continue
-          const next = best.map<Cell>((c, i) => (i === s ? [column, row] : c))
-          const score = clutter(next, lines, hasLoop)
-          if (score < least - 0.01) [best, least, improved] = [next, score, true]
-        }
-      }
-    }
-  }
-  return best
-}
-
-/** Draws the table: columns by distance from the start, so most lines lead to the right. */
+/** Draws the table as an automaton. */
 export function drawTable({ next, final }: Table, alphabet: string[]): { states: State[]; transitions: Transition[] } {
-  const depth = [0]
-  const queue = [0]
-  for (const from of queue) {
-    for (const to of next[from]!) {
-      if (to < 0 || depth[to] !== undefined) continue
-      depth[to] = depth[from]! + 1
-      queue.push(to)
-    }
-  }
-  const columns: number[][] = []
-  queue.forEach((s) => (columns[depth[s]!] ??= []).push(s))
-  const lines = next.flatMap((row, from) =>
-    [...new Set(row)].filter((to) => to > from || (to >= 0 && to < from && !next[to]!.includes(from))).map<[number, number]>((to) => [from, to]),
-  )
-  const cells = arrange(
-    next.map<Cell>((_, i) => {
-      const column = columns[depth[i]!]!
-      return [depth[i]!, column.indexOf(i) - (column.length - 1) / 2]
-    }),
-    lines,
-    next.map((row, i) => row.includes(i)),
+  const positions = layout(
+    next.length,
+    next.flatMap((row, from) => row.filter((to) => to >= 0).map<[number, number]>((to) => [from, to])),
+    [0],
   )
   const states = next.map<State>((_, i) => ({
     id: `q${i}`,
     label: `q${i}`,
     isStart: i === 0,
     isFinal: final[i]!,
-    position: {
-      x: 200 + cells[i]![0] * COLUMN,
-      y: 300 + cells[i]![1] * ROW,
-    },
+    position: positions[i]!,
   }))
   const transitions = next.flatMap((row, from) =>
     row.flatMap<Transition>((to, i) =>
@@ -404,7 +331,7 @@ function* walk(a: Machine, b: Machine, alphabet: string[]) {
   for (const entry of queue) {
     const key = `${entry.a}\n${entry.b}`
     if (seen.has(key)) continue
-    if (seen.size > 50000) throw new LanguageError('Der Vergleich ist zu groß.')
+    if (seen.size > 50000) throw new LanguageError(tr('Der Vergleich ist zu groß.', 'The comparison is too large.'))
     seen.add(key)
     yield entry
     for (const c of alphabet) queue.push({ a: a.step(entry.a, c), b: b.step(entry.b, c), word: entry.word + c })

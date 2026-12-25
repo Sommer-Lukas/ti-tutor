@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   createProject,
   currentProjectId,
-  exportProject,
   importProject,
   projects,
   testCases,
   addTestCase,
 } from '../lib/automatonStore'
-import { projectFileName } from '../lib/projectFile'
+import { fileName } from '../lib/projectFile'
+import { shareText } from '../lib/shareLink'
 
 const state = (id: string) => ({
   id,
@@ -41,7 +41,7 @@ describe('project files', () => {
     )
     addTestCase('ab', true)
 
-    const copy = importProject(exportProject(original.id))
+    const copy = importProject(shareText(original, testCases.value.filter((t) => t.projectId === original.id)))
 
     expect(copy.id).not.toBe(original.id)
     expect(copy.name).toBe('Kopie')
@@ -85,7 +85,7 @@ describe('project files', () => {
   })
 
   it('builds a file name that is valid on every system', () => {
-    expect(projectFileName('a/b: "c"?')).toBe('a-b- -c--.json')
-    expect(projectFileName('Wörter mit ab')).toBe('Wörter mit ab.json')
+    expect(fileName('a/b: "c"?', 'json')).toBe('a-b- -c--.json')
+    expect(fileName('Wörter mit ab', 'json')).toBe('Wörter mit ab.json')
   })
 })

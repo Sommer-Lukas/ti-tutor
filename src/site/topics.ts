@@ -375,7 +375,7 @@ export const HUB: Record<Lang, { slug: string; title: string; description: strin
     heading: 'Automata simulator for DFA, NFA, PDA and Turing machines',
     intro: [
       'Stateflow is a free editor for finite automata, pushdown automata and Turing machines. You draw an automaton, choose test words and see every step of the computation. There is no sign-up, and your automata stay in your browser.',
-      'The explanations and exercises here are in English. The editor itself is currently in German, so these pages name the buttons you need.',
+      'The explanations, the exercises and the editor are all available in English and German.',
     ],
   },
 }

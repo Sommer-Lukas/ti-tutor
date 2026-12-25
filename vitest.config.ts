@@ -11,6 +11,7 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    setupFiles: './src/__tests__/setup.ts',
     environment: 'happy-dom',
     coverage: {
       provider: 'v8',

@@ -9,6 +9,7 @@
 import type { State, Transition } from '../automaton'
 import { run } from './facts'
 import type { Automaton, TestInput } from './facts'
+import { tr } from '../i18n'
 
 export type Edit =
   | { kind: 'final'; stateId: string; isFinal: boolean }
@@ -71,19 +72,19 @@ function describe(a: Automaton, edit: Edit): Pick<Repair, 'stateId' | 'text'> {
   if (edit.kind === 'final') {
     return {
       stateId: edit.stateId,
-      text: `${label(edit.stateId)} ${edit.isFinal ? 'zum Endzustand machen' : 'nicht mehr als Endzustand markieren'}`,
+      text: tr(`${label(edit.stateId)} ${edit.isFinal ? 'zum Endzustand machen' : 'nicht mehr als Endzustand markieren'}`, `${edit.isFinal ? 'Make' : 'Stop marking'} ${label(edit.stateId)} ${edit.isFinal ? 'a' : 'as a'} final state`),
     }
   }
   if (edit.kind === 'add') {
     return {
       stateId: edit.from,
-      text: `Übergang mit „${edit.symbol}“ von ${label(edit.from)} nach ${label(edit.to)} ergänzen`,
+      text: tr(`Übergang mit „${edit.symbol}“ von ${label(edit.from)} nach ${label(edit.to)} ergänzen`, `Add a transition with “${edit.symbol}” from ${label(edit.from)} to ${label(edit.to)}`),
     }
   }
   const t = a.transitions.find((o) => o.id === edit.transitionId)!
   return {
     stateId: t.from,
-    text: `Übergang mit „${t.symbol}“ von ${label(t.from)} nach ${label(edit.to)} führen statt nach ${label(t.to)}`,
+    text: tr(`Übergang mit „${t.symbol}“ von ${label(t.from)} nach ${label(edit.to)} führen statt nach ${label(t.to)}`, `Lead the transition with “${t.symbol}” from ${label(t.from)} to ${label(edit.to)} instead of ${label(t.to)}`),
   }
 }
 

@@ -8,11 +8,12 @@
 
 import { EXERCISES } from '../exercises'
 import type { ExerciseTestCase } from '../exercises'
-import { acceptsWord, findConflict, machineFor, machineOf, shortestDifference, wordsOver } from '../language'
+import { acceptsWord, findConflict, machineFor, machineOf, shortestDifference, smallestTable, wordsOver } from '../language'
 import { buildRun } from '../run'
 import { SOLUTIONS } from '../solutions'
 import { collectFacts, run, word } from './facts'
 import type { Automaton, Facts } from './facts'
+import { tr } from '../i18n'
 
 export interface Verdict {
   /** The shortest word that goes wrong, or null if none was found. */
@@ -66,19 +67,34 @@ export function checkExercise(id: string, automaton: Automaton): Verdict {
   return { test: null, exact: false, tried }
 }
 
+/**
+ * Compares a solved DFA with the smallest possible one. A trap state is not
+ * counted, because whether to draw it is a matter of style.
+ */
+export function sizeOf(id: string, automaton: Automaton): { used: number; smallest: number } | null {
+  const solution = SOLUTIONS[id]
+  if (automaton.type !== 'DFA' || !solution || !('language' in solution)) return null
+  const useful = new Set(automaton.states.filter((s) => s.isFinal).map((s) => s.id))
+  for (let size = -1; size !== useful.size; ) {
+    size = useful.size
+    for (const t of automaton.transitions) if (useful.has(t.to)) useful.add(t.from)
+  }
+  return { used: useful.size, smallest: smallestTable(machineFor(solution.language), solution.alphabet).next.length }
+}
+
 /** A question that points in the right direction without naming a word or a state. */
 export function guidingQuestion(automaton: Automaton, facts: Facts): string {
   const { input, expectedAccepted } = facts.test
-  if (!automaton.states.some((s) => s.isFinal)) return 'Wann ist ein Wort fertig und richtig? Dafür brauchst du einen Endzustand.'
+  if (!automaton.states.some((s) => s.isFinal)) return tr('Wann ist ein Wort fertig und richtig? Dafür brauchst du einen Endzustand.', 'When is a word finished and right? You need a final state for that.')
   if (input === '') {
-    return 'Gehört das leere Wort zur Sprache? Was bedeutet das für den Startzustand?'
+    return tr('Gehört das leere Wort zur Sprache? Was bedeutet das für den Startzustand?', 'Does the empty word belong to the language? What does that mean for the start state?')
   }
-  if (facts.accepted && expectedAccepted) return 'Was steht am Ende auf dem Band, und wo steht der Kopf?'
-  if (!expectedAccepted) return 'Welche Wörter erreichen einen Endzustand, obwohl sie nicht zur Sprache gehören?'
-  if (automaton.type === 'PDA') return 'Was liegt am Ende im Keller, und wie erkennst du daran, dass das Wort passt?'
-  if (automaton.type === 'TM') return 'Was macht die Maschine, wenn sie das Ende des Wortes erreicht?'
-  if (facts.missing) return 'Kann dein Automat in jedem Zustand alle Zeichen lesen, die dort noch kommen dürfen?'
-  return 'Was muss sich der Automat vom bisher gelesenen Teil merken, um am Ende richtig zu entscheiden?'
+  if (facts.accepted && expectedAccepted) return tr('Was steht am Ende auf dem Band, und wo steht der Kopf?', 'What is on the tape at the end, and where is the head?')
+  if (!expectedAccepted) return tr('Welche Wörter erreichen einen Endzustand, obwohl sie nicht zur Sprache gehören?', 'Which words reach a final state although they do not belong to the language?')
+  if (automaton.type === 'PDA') return tr('Was liegt am Ende im Keller, und wie erkennst du daran, dass das Wort passt?', 'What is on the stack at the end, and how does it tell you that the word fits?')
+  if (automaton.type === 'TM') return tr('Was macht die Maschine, wenn sie das Ende des Wortes erreicht?', 'What does the machine do when it reaches the end of the word?')
+  if (facts.missing) return tr('Kann dein Automat in jedem Zustand alle Zeichen lesen, die dort noch kommen dürfen?', 'Can your automaton read every symbol that may still come in each state?')
+  return tr('Was muss sich der Automat vom bisher gelesenen Teil merken, um am Ende richtig zu entscheiden?', 'What does the automaton have to remember about the part it has read to decide correctly at the end?')
 }
 
 /** Shows where the run goes wrong. */
@@ -96,10 +112,10 @@ export function locate(id: string, automaton: Automaton, facts: Facts): { text: 
     if (conflict) {
       const stateIds = JSON.parse(conflict.state) as string[]
       const [inside, outside] = conflict.words.map(word)
-      const ending = conflict.suffix ? `Kommt danach noch „${conflict.suffix}“, gehört` : 'Es gehört aber'
+      const ending = conflict.suffix ? tr(`Kommt danach noch „${conflict.suffix}“, gehört`, `If “${conflict.suffix}” follows,`) : tr('Es gehört aber', 'But')
       return {
         stateIds,
-        text: `Nach ${inside} und nach ${outside} steht dein Automat im selben Zustand ${labels(stateIds)}. ${ending} nur das erste zur Sprache. Fehlt dafür ein Zustand, oder führt ein Übergang in den falschen?`,
+        text: tr(`Nach ${inside} und nach ${outside} steht dein Automat im selben Zustand ${labels(stateIds)}. ${ending} nur das erste zur Sprache. Fehlt dafür ein Zustand, oder führt ein Übergang in den falschen?`, `After ${inside} and after ${outside}, your automaton is in the same state ${labels(stateIds)}. ${ending} only the first belongs to the language. Is a state missing, or does a transition lead to the wrong one?`),
       }
     }
   }
@@ -108,14 +124,14 @@ export function locate(id: string, automaton: Automaton, facts: Facts): { text: 
     const last = frames[frames.length - 1]
     if (blocked && !accepted && last) {
       const symbol = automaton.type === 'TM' ? (last.tape?.[last.headPosition ?? 0] ?? '□') : last.remainingInput.charAt(0)
-      const reading = symbol === '□' ? 'einem leeren Feld' : symbol ? `„${symbol}“` : 'dem Ende des Wortes'
-      return { stateIds: last.states, text: `In ${labels(last.states)} geht es bei ${reading} nicht weiter. Was müsste dort als Nächstes passieren?` }
+      const reading = symbol === '□' ? tr('einem leeren Feld', 'an empty cell') : symbol ? tr(`„${symbol}“`, `“${symbol}”`) : tr('dem Ende des Wortes', 'the end of the word')
+      return { stateIds: last.states, text: tr(`In ${labels(last.states)} geht es bei ${reading} nicht weiter. Was müsste dort als Nächstes passieren?`, `In ${labels(last.states)} there is no way to continue at ${reading}. What should happen there next?`) }
     }
   }
   const end = facts.trace[facts.trace.length - 1]
   const stateIds = end?.stateIds ?? []
   if (facts.missing && stateIds.length) {
-    return { stateIds, text: `In ${labels(stateIds)} geht es mit „${facts.missing}“ nicht weiter. Wohin müsste der Automat dort wechseln?` }
+    return { stateIds, text: tr(`In ${labels(stateIds)} geht es mit „${facts.missing}“ nicht weiter. Wohin müsste der Automat dort wechseln?`, `In ${labels(stateIds)} there is no way to continue with “${facts.missing}”. Where should the automaton go from there?`) }
   }
   const { accepted, test } = facts
   if (stateIds.length && accepted && !test.expectedAccepted) {
@@ -123,11 +139,11 @@ export function locate(id: string, automaton: Automaton, facts: Facts): { text: 
     const finals = stateIds.filter((s) => states.find((state) => state.id === s)?.isFinal)
     return {
       stateIds: finals.length ? finals : stateIds,
-      text: `${word(test.input)} erreicht den Endzustand ${labels(finals.length ? finals : stateIds)}. Welcher Übergang auf dem Weg dorthin dürfte hier nicht möglich sein?`,
+      text: tr(`${word(test.input)} erreicht den Endzustand ${labels(finals.length ? finals : stateIds)}. Welcher Übergang auf dem Weg dorthin dürfte hier nicht möglich sein?`, `${word(test.input)} reaches the final state ${labels(finals.length ? finals : stateIds)}. Which transition on the way there should not be possible here?`),
     }
   }
   if (stateIds.length && !accepted && test.expectedAccepted) {
-    return { stateIds, text: `${word(test.input)} endet in ${labels(stateIds)}, also in keinem Endzustand. Was fehlt von dort bis zur Annahme?` }
+    return { stateIds, text: tr(`${word(test.input)} endet in ${labels(stateIds)}, also in keinem Endzustand. Was fehlt von dort bis zur Annahme?`, `${word(test.input)} ends in ${labels(stateIds)}, which is not a final state. What is missing from there to acceptance?`) }
   }
   return { stateIds, text: facts.reason }
 }

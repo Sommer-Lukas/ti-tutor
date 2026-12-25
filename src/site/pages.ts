@@ -73,10 +73,9 @@ const UI = {
     credit: 'Entwickelt von',
     and: 'und',
     source: 'Quellcode',
-    editorNote: '',
   },
   en: {
-    editor: '/',
+    editor: '/?lang=en',
     openEditor: 'Open the editor',
     openExample: 'Open this example in the editor',
     solve: 'Solve it in the editor',
@@ -103,8 +102,8 @@ const UI = {
       heading: 'How the editor works',
       list: [
         'Double-click the canvas to add a state. Drag from the edge of a state to add a transition.',
-        'Under “Testfälle” (test cases), enter words that should be accepted or rejected.',
-        '“Alle testen” checks all words, and “Simulieren” shows the computation step by step.',
+        'Under “Test cases”, enter words that should be accepted or rejected.',
+        '“Test all” checks all words, and “Simulate” shows the computation step by step.',
       ],
     },
     difficulty: { leicht: 'easy', mittel: 'medium', schwer: 'hard' },
@@ -114,7 +113,6 @@ const UI = {
     credit: 'Made by',
     and: 'and',
     source: 'Source code',
-    editorNote: 'The editor is in German. Click “Alle testen” to check your solution.',
   },
 }
 
@@ -337,8 +335,7 @@ function exercisePage(exercise: Exercise, lang: Lang): Page {
   const body = `<h1>${esc(name)}</h1>
 <p class="path">${esc(topic.short)}, ${ui.difficulty[exercise.difficulty]}</p>
 ${paragraphs(task)}
-${button(`/?aufgabe=${exercise.id}`, ui.solve)}
-${ui.editorNote ? `<p>${ui.editorNote}</p>` : ''}
+${button(`/?${lang === 'de' ? 'aufgabe' : 'exercise'}=${exercise.id}`, ui.solve)}
 <h2>${ui.approach}</h2>
 <p>${esc(text[lang].approach)}</p>
 <h2>${ui.testWords}</h2>
@@ -367,6 +364,9 @@ export const buildPages = (): Page[] =>
     listPage(lang),
     ...EXERCISES.map((e) => exercisePage(e, lang)),
   ])
+
+/** Linked from the editor, so they are stored for use without internet. */
+export const offlinePaths = () => LANGS.flatMap((lang) => [HUB[lang].slug, EXERCISE_LIST[lang].slug, ...TYPES.map((type) => topicPath(type, lang))])
 
 export const notFoundPage = () => `<!doctype html>
 <html lang="de">

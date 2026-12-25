@@ -10,6 +10,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { pathFates } from '@/lib/run'
 import type { PathFate, Run } from '@/lib/run'
 import { currentProject } from '@/lib/automatonStore'
+import { tr } from '@/lib/i18n'
 import { stateLabel } from '@/lib/simulationDisplay'
 
 const props = defineProps<{ run: Run; index: number }>()
@@ -57,10 +58,10 @@ const links = computed(() =>
   ),
 )
 
-const LEGEND: Record<PathFate, string> = {
-  accepting: 'endet in einem Endzustand',
-  ended: 'endet woanders',
-  dead: 'bleibt stecken',
+const LEGEND: Record<PathFate, [german: string, english: string]> = {
+  accepting: ['endet in einem Endzustand', 'ends in a final state'],
+  ended: ['endet woanders', 'ends elsewhere'],
+  dead: ['bleibt stecken', 'gets stuck'],
 }
 const legend = computed(() => {
   const present = new Set(nodes.value.map((n) => n.fate))
@@ -89,7 +90,7 @@ watch(
         class="absolute inset-x-2 rounded-md transition-colors"
         :class="i === index ? 'bg-accent' : 'hover:bg-muted'"
         :style="{ top: `${y(i) - 22}px`, height: '44px' }"
-        :aria-label="`Schritt ${i}: ${frame.states.map(stateLabel).join(', ')}`"
+        :aria-label="`${tr('Schritt', 'Step')} ${i}: ${frame.states.map(stateLabel).join(', ')}`"
         :aria-current="i === index ? 'step' : undefined"
         @click="emit('seek', i)"
       />
@@ -123,7 +124,7 @@ watch(
   <ul class="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs">
     <li v-for="fate in legend" :key="fate" class="flex items-center gap-1.5">
       <svg width="14" height="14" :class="['node', fate]" aria-hidden="true"><circle cx="7" cy="7" r="5.5" /></svg>
-      {{ LEGEND[fate] }}
+      {{ tr(...LEGEND[fate]) }}
     </li>
   </ul>
 </template>

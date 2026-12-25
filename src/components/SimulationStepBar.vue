@@ -8,6 +8,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Run } from '@/lib/run'
 import { tapeSymbol } from '@/lib/simulationDisplay'
+import { tr } from '@/lib/i18n'
 
 const props = defineProps<{ run: Run; index: number }>()
 
@@ -30,7 +31,7 @@ const cells = computed(() => {
 })
 
 /** On small screens the pile next to the canvas is hidden. */
-const stack = computed(() => [...(frame.value?.stack ?? [])].reverse().join(' ') || 'leer')
+const stack = computed(() => [...(frame.value?.stack ?? [])].reverse().join(' ') || tr('leer', 'empty'))
 
 const row = ref<HTMLElement | null>(null)
 watch(cells, async () => {
@@ -41,7 +42,7 @@ watch(cells, async () => {
 
 <template>
   <div class="flex shrink-0 items-center gap-4 border-b bg-card px-5 py-2.5 text-sm">
-    <span class="shrink-0 font-medium">{{ isTape ? 'Band' : 'Eingabe' }}</span>
+    <span class="shrink-0 font-medium">{{ isTape ? tr('Band', 'Tape') : tr('Eingabe', 'Input') }}</span>
     <div ref="row" class="flex min-w-0 gap-1 overflow-x-auto py-0.5 font-mono">
       <span
         v-for="cell in cells"
@@ -52,13 +53,13 @@ watch(cells, async () => {
             ? 'is-head border-primary bg-primary font-semibold text-primary-foreground'
             : { 'border-transparent bg-muted text-muted-foreground': cell.isRead, 'text-muted-foreground': cell.symbol === '#' }
         "
-        :aria-label="cell.isHead ? `${isTape ? 'Kopf auf' : 'Als Nächstes'} ${cell.symbol}` : undefined"
+        :aria-label="cell.isHead ? `${isTape ? tr('Kopf auf', 'Head on') : tr('Als Nächstes', 'Next')} ${cell.symbol}` : undefined"
         >{{ cell.symbol }}</span
       >
-      <span v-if="!cells.length" class="font-sans leading-8 text-muted-foreground">ε, das leere Wort</span>
+      <span v-if="!cells.length" class="font-sans leading-8 text-muted-foreground">{{ tr('ε, das leere Wort', 'ε, the empty word') }}</span>
     </div>
     <span v-if="run.type === 'PDA'" class="ml-auto shrink-0 md:hidden">
-      Keller <code class="symbol">{{ stack }}</code>
+      {{ tr('Keller', 'Stack') }} <code class="symbol">{{ stack }}</code>
     </span>
   </div>
 </template>

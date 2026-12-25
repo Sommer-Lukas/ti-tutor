@@ -21,6 +21,7 @@ import type { TestCase } from '@/lib/automatonStore'
 import type { SimulationResult } from '@/lib/automatonSimulator'
 import type { AutomatonType, TMHeadEnd } from '@/lib/automatonTypes'
 import { collectFacts } from '@/lib/ai/facts'
+import { tr } from '@/lib/i18n'
 
 type DisplayedTest = Omit<TestCase, 'projectId'>
 
@@ -49,8 +50,8 @@ const type = computed(() => props.exerciseAutomatonType ?? currentProject.value.
 
 const groups = computed(() =>
   [
-    { accepted: true, title: 'Soll akzeptiert werden', tests: tests.value.filter((t) => t.expectedAccepted) },
-    { accepted: false, title: 'Soll abgelehnt werden', tests: tests.value.filter((t) => !t.expectedAccepted) },
+    { accepted: true, title: tr('Soll akzeptiert werden', 'Should be accepted'), tests: tests.value.filter((t) => t.expectedAccepted) },
+    { accepted: false, title: tr('Soll abgelehnt werden', 'Should be rejected'), tests: tests.value.filter((t) => !t.expectedAccepted) },
   ].filter((group) => !props.readonly || group.tests.length),
 )
 
@@ -58,11 +59,11 @@ const resultOf = (tc: DisplayedTest) =>
   props.simulationResults?.find((r) => r.input === tc.input && r.expected === tc.expectedAccepted)
 const reasonOf = (tc: DisplayedTest) => collectFacts(currentProject.value, tc).reason
 
-const nameOf = (tc: DisplayedTest) => (tc.input ? `„${tc.input}“` : 'leeres Wort')
+const nameOf = (tc: DisplayedTest) => (tc.input ? tr(`„${tc.input}“`, `“${tc.input}”`) : tr('leeres Wort', 'empty word'))
 const hasDetails = (tc: DisplayedTest) =>
   props.selected === tc.id && (!props.readonly || type.value === 'TM' || !!resultOf(tc))
 
-const HEAD_ENDS: Record<TMHeadEnd, string> = { start: 'erstes Symbol', end: 'letztes Symbol', any: 'beliebig' }
+const headEnds = computed<Record<TMHeadEnd, string>>(() => ({ start: tr('erstes Symbol', 'first symbol'), end: tr('letztes Symbol', 'last symbol'), any: tr('beliebig', 'anywhere') }))
 
 const focusTest = async (id: string) => {
   await nextTick()
@@ -92,21 +93,21 @@ const valueOf = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement)
 
 <template>
   <div v-if="!visible" class="flex shrink-0 flex-col items-center border-l bg-card px-2 pt-2">
-    <button type="button" class="icon-btn" title="Testfälle einblenden" aria-label="Testfälle einblenden" @click="emit('update:visible', true)">
+    <button type="button" class="icon-btn" :title="tr('Testfälle einblenden', 'Show test cases')" :aria-label="tr('Testfälle einblenden', 'Show test cases')" @click="emit('update:visible', true)">
       <PanelRightOpen />
     </button>
   </div>
 
-  <aside v-else ref="panel" class="flex w-72 shrink-0 flex-col border-l bg-card text-sm max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30" aria-label="Testfälle">
+  <aside v-else ref="panel" class="flex w-72 shrink-0 flex-col border-l bg-card text-sm max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30" :aria-label="tr('Testfälle', 'Test cases')">
     <header class="flex h-12 shrink-0 items-center border-b pl-4 pr-2">
-      <h2 class="mr-auto font-semibold">Testfälle</h2>
-      <button type="button" class="icon-btn" title="Testfälle ausblenden" aria-label="Testfälle ausblenden" @click="emit('update:visible', false)">
+      <h2 class="mr-auto font-semibold">{{ tr('Testfälle', 'Test cases') }}</h2>
+      <button type="button" class="icon-btn" :title="tr('Testfälle ausblenden', 'Hide test cases')" :aria-label="tr('Testfälle ausblenden', 'Hide test cases')" @click="emit('update:visible', false)">
         <PanelRightClose />
       </button>
     </header>
 
     <div v-if="type === 'PDA' && !readonly" class="flex items-center justify-between gap-3 border-b px-4 py-3">
-      <label for="start-stack-symbol">Startsymbol im Keller</label>
+      <label for="start-stack-symbol">{{ tr('Startsymbol im Keller', 'Start symbol on the stack') }}</label>
       <input
         id="start-stack-symbol"
         :value="getPDAStartStackSymbol()"
@@ -126,8 +127,8 @@ const valueOf = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement)
             v-if="!readonly"
             type="button"
             class="icon-btn"
-            :title="`Wort hinzufügen, das ${group.accepted ? 'akzeptiert' : 'abgelehnt'} werden soll`"
-            :aria-label="`Wort hinzufügen, das ${group.accepted ? 'akzeptiert' : 'abgelehnt'} werden soll`"
+            :title="tr(`Wort hinzufügen, das ${group.accepted ? 'akzeptiert' : 'abgelehnt'} werden soll`, `Add a word that should be ${group.accepted ? 'accepted' : 'rejected'}`)"
+            :aria-label="tr(`Wort hinzufügen, das ${group.accepted ? 'akzeptiert' : 'abgelehnt'} werden soll`, `Add a word that should be ${group.accepted ? 'accepted' : 'rejected'}`)"
             @click="handleAdd(group.accepted)"
           >
             <Plus />
@@ -149,7 +150,7 @@ const valueOf = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement)
                 :data-test-id="tc.id"
                 class="h-7 min-w-0 flex-1 cursor-[inherit] rounded bg-transparent font-mono placeholder:text-muted-foreground focus:cursor-text"
                 placeholder="ε"
-                :aria-label="`Testwort ${nameOf(tc)}`"
+                :aria-label="tr(`Testwort ${nameOf(tc)}`, `Test word ${nameOf(tc)}`)"
                 autocomplete="off"
                 spellcheck="false"
                 :readonly="readonly"
@@ -158,34 +159,34 @@ const valueOf = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement)
               />
               <span v-if="type === 'TM' && selected !== tc.id && tc.expectedOutput" class="max-w-[45%] shrink-0 truncate font-mono text-muted-foreground">→ {{ tc.expectedOutput }}</span>
               <template v-if="resultOf(tc)">
-                <Check v-if="resultOf(tc)!.passed" class="h-4 w-4 shrink-0 text-success" role="img" aria-label="Bestanden" />
-                <X v-else class="h-4 w-4 shrink-0 text-destructive" role="img" aria-label="Nicht bestanden" />
+                <Check v-if="resultOf(tc)!.passed" class="h-4 w-4 shrink-0 text-success" role="img" :aria-label="tr('Bestanden', 'Passed')" />
+                <X v-else class="h-4 w-4 shrink-0 text-destructive" role="img" :aria-label="tr('Nicht bestanden', 'Failed')" />
               </template>
             </div>
 
             <div v-if="hasDetails(tc)" class="space-y-2.5 pb-2.5">
               <div v-if="type === 'TM'" class="space-y-1.5">
                 <label class="flex items-center justify-between gap-3">
-                  Band am Ende
+                  {{ tr('Band am Ende', 'Tape at the end') }}
                   <input
                     :value="tc.expectedOutput ?? ''"
                     class="field h-8 w-32 font-mono"
-                    placeholder="leer"
+                    :placeholder="tr('leer', 'empty')"
                     autocomplete="off"
                     :readonly="readonly"
                     @input="update(tc, { expectedOutput: valueOf($event) })"
                   />
                 </label>
                 <label class="flex items-center justify-between gap-3">
-                  Kopf am Ende
-                  <span v-if="readonly" class="w-32">{{ HEAD_ENDS[tc.tmHeadEnd ?? 'start'] }}</span>
+                  {{ tr('Kopf am Ende', 'Head at the end') }}
+                  <span v-if="readonly" class="w-32">{{ headEnds[tc.tmHeadEnd ?? 'start'] }}</span>
                   <select
                     v-else
                     :value="tc.tmHeadEnd ?? 'start'"
                     class="field h-8 w-32 px-1.5"
                     @change="update(tc, { tmHeadEnd: valueOf($event) as TMHeadEnd })"
                   >
-                    <option v-for="(label, value) in HEAD_ENDS" :key="value" :value="value">{{ label }}</option>
+                    <option v-for="(label, value) in headEnds" :key="value" :value="value">{{ label }}</option>
                   </select>
                 </label>
               </div>
@@ -197,17 +198,17 @@ const valueOf = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement)
                   v-if="explainable && resultOf(tc)"
                   type="button"
                   class="btn btn-outline mr-auto !h-8 !px-2.5"
-                  :aria-label="`${nameOf(tc)} erklären`"
+                  :aria-label="tr(`${nameOf(tc)} erklären`, `Explain ${nameOf(tc)}`)"
                   @click="emit('explain', tc)"
                 >
-                  Erklären
+                  {{ tr('Erklären', 'Explain') }}
                 </button>
                 <template v-if="!readonly">
                   <button
                     type="button"
                     class="icon-btn ml-auto"
-                    :title="`Soll ${group.accepted ? 'abgelehnt' : 'akzeptiert'} werden`"
-                    :aria-label="`${nameOf(tc)} soll ${group.accepted ? 'abgelehnt' : 'akzeptiert'} werden`"
+                    :title="tr(`Soll ${group.accepted ? 'abgelehnt' : 'akzeptiert'} werden`, `Should be ${group.accepted ? 'rejected' : 'accepted'}`)"
+                    :aria-label="tr(`${nameOf(tc)} soll ${group.accepted ? 'abgelehnt' : 'akzeptiert'} werden`, `${nameOf(tc)} should be ${group.accepted ? 'rejected' : 'accepted'}`)"
                     @click="update(tc, { expectedAccepted: !group.accepted })"
                   >
                     <ArrowDownUp />
@@ -215,8 +216,8 @@ const valueOf = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement)
                   <button
                     type="button"
                     class="icon-btn hover:!text-destructive"
-                    title="Testfall löschen"
-                    :aria-label="`${nameOf(tc)} löschen`"
+                    :title="tr('Testfall löschen', 'Delete test case')"
+                    :aria-label="tr(`${nameOf(tc)} löschen`, `Delete ${nameOf(tc)}`)"
                     @click.stop="handleDelete(tc.id)"
                   >
                     <Trash2 />
@@ -227,7 +228,7 @@ const valueOf = (e: Event) => (e.target as HTMLInputElement | HTMLSelectElement)
           </li>
         </ul>
         <button v-if="!group.tests.length" type="button" class="h-9 w-full rounded-md px-2 text-left hover:bg-muted" @click="handleAdd(group.accepted)">
-          Wort hinzufügen
+          {{ tr('Wort hinzufügen', 'Add a word') }}
         </button>
       </section>
     </div>

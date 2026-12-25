@@ -6,6 +6,7 @@
  */
 
 import { computed, reactive, readonly, ref, watch } from 'vue'
+import { tr } from '../i18n'
 import type { PromptMessage } from './prompt'
 import type { ModelFile, Reply, Request } from './worker'
 
@@ -22,7 +23,8 @@ interface Model {
   gguf: string
   size: Record<Backend, string>
   memory: string
-  note: string
+  /** German and English. */
+  note: [string, string]
 }
 
 export const MODELS: Record<ModelKey, Model> = {
@@ -33,7 +35,7 @@ export const MODELS: Record<ModelKey, Model> = {
     gguf: 'unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf',
     size: { gpu: '0,4 GB', cpu: '0,5 GB' },
     memory: '1,9 GB',
-    note: 'Am schnellsten, macht aber deutlich mehr Fehler.',
+    note: ['Am schnellsten, macht aber deutlich mehr Fehler.', 'The fastest, but makes far more mistakes.'],
   },
   standard: {
     name: 'Qwen3.5 2B',
@@ -42,7 +44,7 @@ export const MODELS: Record<ModelKey, Model> = {
     gguf: 'unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf',
     size: { gpu: '1,1 GB', cpu: '1,3 GB' },
     memory: '2,6 GB',
-    note: 'Empfohlen.',
+    note: ['Empfohlen.', 'Recommended.'],
   },
   ministral: {
     name: 'Ministral 3 3B',
@@ -51,7 +53,7 @@ export const MODELS: Record<ModelKey, Model> = {
     gguf: 'unsloth/Ministral-3-3B-Instruct-2512-GGUF/resolve/7564922f37fa5bbb62b87f09a55c12f1f91d7a6a/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf',
     size: { gpu: '2,1 GB', cpu: '2,1 GB' },
     memory: '2,6 GB',
-    note: 'Formuliert gut, braucht aber mehr Zeit.',
+    note: ['Formuliert gut, braucht aber mehr Zeit.', 'Writes well, but takes more time.'],
   },
   gemma: {
     name: 'Gemma 4 E2B',
@@ -60,7 +62,7 @@ export const MODELS: Record<ModelKey, Model> = {
     gguf: 'ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/gemma-4-E2B-it-Q4_0.gguf',
     size: { gpu: '2,8 GB', cpu: '2,8 GB' },
     memory: '3,9 GB',
-    note: 'Erklärt einzelne Schritte ausführlich.',
+    note: ['Erklärt einzelne Schritte ausführlich.', 'Explains single steps in detail.'],
   },
 }
 const ggufUrl = (key: ModelKey) => `https://huggingface.co/${MODELS[key].gguf}`
@@ -196,17 +198,19 @@ let idleTimer: ReturnType<typeof setTimeout> | undefined
 
 export class Cancelled extends Error {}
 
-const MESSAGES: [RegExp, string][] = [
-  [/quota/i, 'Auf dem Gerät ist nicht genug Speicherplatz frei.'],
-  [/fetch|network|download|cache\.add/i, 'Die Verbindung wurde unterbrochen. Bereits Geladenes bleibt erhalten.'],
+const MESSAGES: [RegExp, string, string][] = [
+  [/quota/i, 'Auf dem Gerät ist nicht genug Speicherplatz frei.', 'There is not enough free storage on this device.'],
+  [/fetch|network|download|cache\.add/i, 'Die Verbindung wurde unterbrochen. Bereits Geladenes bleibt erhalten.', 'The connection was interrupted. What has been downloaded is kept.'],
   [
     /device.*lost|out of memory|memory|GPU/i,
     'Der Speicher reicht nicht aus. Schließe andere Programme oder nimm ein kleineres Modell.',
+    'There is not enough memory. Close other programs or choose a smaller model.',
   ],
 ]
-const describeError = (name: string, message: string) =>
-  MESSAGES.find(([pattern]) => pattern.test(`${name} ${message}`))?.[1] ??
-  'Das Modell konnte nicht ausgeführt werden.'
+const describeError = (name: string, message: string) => {
+  const known = MESSAGES.find(([pattern]) => pattern.test(`${name} ${message}`))
+  return known ? tr(known[1], known[2]) : tr('Das Modell konnte nicht ausgeführt werden.', 'The model could not be run.')
+}
 
 /** Ends the worker, including a running download or answer. */
 export function shutdown() {

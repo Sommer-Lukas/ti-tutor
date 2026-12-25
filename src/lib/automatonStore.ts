@@ -21,6 +21,7 @@ import { AUTOMATON_TYPES } from './automatonTypes'
 import { AutomatonValidator } from './automatonValidator'
 import { parseProjectFile } from './projectFile'
 import { exerciseModeActive, exerciseBrowsing, exerciseProject } from './exerciseStore'
+import { tr } from './i18n'
 
 // ---------------------------------------------------------------------------
 // Reactive state
@@ -64,7 +65,7 @@ export const testCases = ref<TestCase[]>([])
 function _createDefaultProject(): AutomatonProject {
   return {
     id: crypto.randomUUID(),
-    name: 'Mein erster DFA',
+    name: tr('Mein erster DFA', 'My first DFA'),
     type: 'DFA',
     states: [
       { id: 'q0', label: 'q0', isStart: true, isFinal: false, position: { x: 250, y: 100 } },
@@ -238,7 +239,7 @@ export function createProject(name: string, type: AutomatonType): AutomatonProje
 
   const newProject: AutomatonProject = {
     id: crypto.randomUUID(),
-    name: name || `Neuer ${config.shortName}`,
+    name: name || tr(`Neuer ${config.shortName}`, `New ${config.shortName}`),
     type,
     states: [
       { id: 'q0', label: 'q0', isStart: true, isFinal: false, position: { x: 250, y: 100 } },
@@ -350,7 +351,7 @@ export function duplicateProject(projectId: string): AutomatonProject | null {
   const duplicatedProject: AutomatonProject = {
     ...JSON.parse(JSON.stringify(project)), // Deep clone
     id: crypto.randomUUID(),
-    name: `${project.name} (Kopie)`,
+    name: tr(`${project.name} (Kopie)`, `${project.name} (copy)`),
     createdAt: new Date(),
     updatedAt: new Date(),
   }
@@ -381,7 +382,7 @@ export function duplicateProject(projectId: string): AutomatonProject | null {
 // ---------------------------------------------------------------------------
 
 export function createNewProject(type: AutomatonType, name?: string): AutomatonProject {
-  return createProject(name || `Neuer ${AUTOMATON_TYPES[type].shortName}`, type)
+  return createProject(name || tr(`Neuer ${AUTOMATON_TYPES[type].shortName}`, `New ${AUTOMATON_TYPES[type].shortName}`), type)
 }
 
 // ---------------------------------------------------------------------------
@@ -476,25 +477,6 @@ export function clearTestCases(projectId?: string) {
 // ---------------------------------------------------------------------------
 // Import / Export
 // ---------------------------------------------------------------------------
-
-/** Serialises a project and its test cases to a JSON string. */
-export function exportProject(projectId: string): string {
-  const project = projects.value.find((p) => p.id === projectId)
-  if (!project) throw new Error('Project not found')
-
-  const projectTests = testCases.value.filter((tc) => tc.projectId === projectId)
-
-  return JSON.stringify(
-    {
-      project,
-      testCases: projectTests,
-      exportedAt: new Date(),
-      version: '1.0',
-    },
-    null,
-    2,
-  )
-}
 
 /**
  * Imports a project from a JSON string, assigning fresh IDs.

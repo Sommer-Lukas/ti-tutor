@@ -7,6 +7,7 @@
  */
 
 import type { Transition } from './automaton'
+import { formatTransitionLabel } from './automatonTypes'
 import type { AutomatonType } from './automatonTypes'
 
 export interface PDAFields {
@@ -55,4 +56,16 @@ export const toNotation = (t: Transition, type: AutomatonType): string => {
     return t.symbol && action ? `${t.symbol}/${action}` : ''
   }
   return t.symbol
+}
+
+/** Label drawn on the line; `?` marks what is still missing. */
+export const canvasLabel = (t: Transition, type: AutomatonType): string => {
+  if (type === 'TM') return `${t.symbol || '?'}/${t.tmWrite ?? t.tmMove ?? '?'}`
+  if (type !== 'PDA' && !t.symbol) return '?'
+  return formatTransitionLabel(type, {
+    symbol: t.symbol,
+    input: t.pdaInput,
+    stackTop: t.pdaStackTop,
+    stackPush: t.pdaStackPush,
+  })
 }

@@ -13,6 +13,7 @@ import { aiSettings } from '@/lib/ai/engine'
 import { createProject, setCurrentProject } from '@/lib/automatonStore'
 import { AUTOMATON_TYPES } from '@/lib/automatonTypes'
 import type { AutomatonType } from '@/lib/automatonTypes'
+import { tr } from '@/lib/i18n'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
@@ -35,7 +36,7 @@ watch(
 
 const handleCreate = () => {
   if (!name.value.trim()) {
-    error.value = 'Bitte gib einen Namen ein.'
+    error.value = tr('Bitte gib einen Namen ein.', 'Please enter a name.')
     return
   }
   const project = createProject(name.value.trim(), selectedType.value)
@@ -45,10 +46,10 @@ const handleCreate = () => {
 </script>
 
 <template>
-  <AppDialog :open="open" title="Neuer Automat" :width="mode === 'text' ? '48rem' : undefined" @close="emit('update:open', false)">
-    <div v-if="aiSettings.create" class="mb-5 flex gap-1 rounded-md bg-muted p-1 text-sm" role="tablist" aria-label="Art">
+  <AppDialog :open="open" :title="tr('Neuer Automat', 'New automaton')" :width="mode === 'text' ? '48rem' : undefined" @close="emit('update:open', false)">
+    <div v-if="aiSettings.create" class="mb-5 flex gap-1 rounded-md bg-muted p-1 text-sm" role="tablist" :aria-label="tr('Art', 'Kind')">
       <button
-        v-for="(label, key) in { empty: 'Leer', text: 'Aus Beschreibung' }"
+        v-for="(label, key) in { empty: tr('Leer', 'Empty'), text: tr('Aus Beschreibung', 'From a description') }"
         :key="key"
         type="button"
         role="tab"
@@ -70,7 +71,7 @@ const handleCreate = () => {
           v-model="name"
           class="field h-10 w-full"
           :class="{ '!border-destructive': error }"
-          placeholder="z. B. Wörter, die auf ab enden"
+          :placeholder="tr('z. B. Wörter, die auf ab enden', 'e.g. words ending in ab')"
           autocomplete="off"
           autofocus
           :aria-invalid="!!error"
@@ -81,7 +82,7 @@ const handleCreate = () => {
       </div>
 
       <fieldset>
-        <legend class="mb-1.5 text-sm font-medium">Typ</legend>
+        <legend class="mb-1.5 text-sm font-medium">{{ tr('Typ', 'Type') }}</legend>
         <div class="divide-y overflow-hidden rounded-md border">
           <label
             v-for="config in AUTOMATON_TYPES"
@@ -98,9 +99,9 @@ const handleCreate = () => {
     </form>
 
     <template #footer>
-      <button type="button" class="btn btn-ghost" @click="emit('update:open', false)">Abbrechen</button>
-      <button v-if="mode === 'empty'" type="submit" form="new-automaton" class="btn btn-primary">Erstellen</button>
-      <button v-else type="button" class="btn btn-primary" :disabled="!describeForm?.canCreate" @click="describeForm?.create()">Auf die Fläche legen</button>
+      <button type="button" class="btn btn-ghost" @click="emit('update:open', false)">{{ tr('Abbrechen', 'Cancel') }}</button>
+      <button v-if="mode === 'empty'" type="submit" form="new-automaton" class="btn btn-primary">{{ tr('Erstellen', 'Create') }}</button>
+      <button v-else type="button" class="btn btn-primary" :disabled="!describeForm?.canCreate" @click="describeForm?.create()">{{ tr('Auf die Fläche legen', 'Put it on the canvas') }}</button>
     </template>
   </AppDialog>
 </template>

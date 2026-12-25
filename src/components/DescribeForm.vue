@@ -16,6 +16,7 @@ import { LanguageError, drawTable, machineFor, shortestWords, smallestTable } fr
 import type { Compare, Condition } from '@/lib/language'
 import { guessAlphabet, isNotRegular, mixesAndOr, readSentence } from '@/lib/phrases'
 import type { Clause, Description } from '@/lib/phrases'
+import { tr } from '@/lib/i18n'
 
 const emit = defineEmits<{ created: [] }>()
 
@@ -36,24 +37,24 @@ interface Row {
 }
 const rows = ref<Row[]>([])
 
-const KINDS: Record<Row['kind'], string> = {
-  starts: 'beginnt mit',
-  ends: 'endet mit',
-  contains: 'enthält',
-  equals: 'ist genau',
-  count: 'Anzahl von',
-  length: 'Länge ist',
-  position: 'Zeichen von vorne',
-  positionFromEnd: 'Zeichen von hinten',
-  pattern: 'hat die Form',
-  divisible: 'Binärzahl teilbar durch',
-}
-const COMPARES: Record<Compare, string> = {
-  min: 'mindestens',
-  max: 'höchstens',
-  exact: 'genau',
-  multiple: 'teilbar durch',
-}
+const kinds = computed<Record<Row['kind'], string>>(() => ({
+  starts: tr('beginnt mit', 'starts with'),
+  ends: tr('endet mit', 'ends in'),
+  contains: tr('enthält', 'contains'),
+  equals: tr('ist genau', 'is exactly'),
+  count: tr('Anzahl von', 'number of'),
+  length: tr('Länge ist', 'length is'),
+  position: tr('Zeichen von vorne', 'symbol from the start'),
+  positionFromEnd: tr('Zeichen von hinten', 'symbol from the end'),
+  pattern: tr('hat die Form', 'has the form'),
+  divisible: tr('Binärzahl teilbar durch', 'binary number divisible by'),
+}))
+const compares = computed<Record<Compare, string>>(() => ({
+  min: tr('mindestens', 'at least'),
+  max: tr('höchstens', 'at most'),
+  exact: tr('genau', 'exactly'),
+  multiple: tr('teilbar durch', 'divisible by'),
+}))
 
 const toRow = ({ condition: c, negated }: Clause): Row => ({
   kind: c.kind === 'position' && c.fromEnd ? 'positionFromEnd' : c.kind,
@@ -96,7 +97,7 @@ const readWithModel = async (text: string): Promise<Description | null> => {
   for (let round = 0; round < 2 && !isClosed; round++) {
     let answer = ''
     const isKnown = await ask(describePrompt(text, problem), (value) => (answer = value), SCHEMA)
-    if (!isKnown) throw new Error('Der Browser hat das Sprachmodell gelöscht. Du kannst es in den Einstellungen neu laden.')
+    if (!isKnown) throw new Error(tr('Der Browser hat das Sprachmodell gelöscht. Du kannst es in den Einstellungen neu laden.', 'The browser has deleted the language model. You can download it again in the settings.'))
     const description = readAnswer(answer, text)
     problem = description ? findMistake(description, text) : 'Antworte vollständig.'
     if (description && !problem) return description
@@ -111,18 +112,18 @@ const read = async () => {
   rows.value = []
   isFromModel.value = false
   if (isNotRegular(text)) {
-    message.value = 'Dafür müsste sich der Automat beliebig viel merken. Das kann kein endlicher Automat, du brauchst einen Kellerautomaten oder eine Turingmaschine.'
+    message.value = tr('Dafür müsste sich der Automat beliebig viel merken. Das kann kein endlicher Automat, du brauchst einen Kellerautomaten oder eine Turingmaschine.', 'The automaton would have to remember an unlimited amount. No finite automaton can do that, so you need a pushdown automaton or a Turing machine.')
     return
   }
   let description = readSentence(text)
   if (!description && mixesAndOr(text)) {
-    message.value = '„und“ und „oder“ in einem Satz sind mehrdeutig. Verwende nur eines von beiden.'
+    message.value = tr('„und“ und „oder“ in einem Satz sind mehrdeutig. Verwende nur eines von beiden.', '“And” and “or” in one sentence are ambiguous. Use only one of them.')
     return
   }
   if (!description) {
     await detectSupport()
     if (!isReady.value) {
-      message.value = 'Diesen Satz verstehe ich nur mit Sprachmodell, das du in den Einstellungen laden kannst. Oder formuliere ihn einfacher, z. B. „endet auf ab und enthält mindestens zwei b“.'
+      message.value = tr('Diesen Satz verstehe ich nur mit Sprachmodell, das du in den Einstellungen laden kannst. Oder formuliere ihn einfacher, z. B. „endet auf ab und enthält mindestens zwei b“.', 'I can only understand this sentence with a language model, which you can download in the settings. Or put it more simply, e.g. “ends in ab and contains at least two b”.')
       return
     }
     isReading.value = true
@@ -137,7 +138,7 @@ const read = async () => {
     }
   }
   if (!description) {
-    message.value = 'Das habe ich nicht verstanden. Formuliere den Satz anders oder stelle die Bedingungen selbst zusammen.'
+    message.value = tr('Das habe ich nicht verstanden. Formuliere den Satz anders oder stelle die Bedingungen selbst zusammen.', 'I did not understand that. Rephrase the sentence or put the conditions together yourself.')
     return
   }
   combine.value = description.combine
@@ -170,26 +171,26 @@ const result = computed(() => {
   if (!rows.value.length) return null
   const fail = (error: string) => ({ error })
   const { value: symbols } = alphabet
-  if (!symbols.length) return fail('Gib mindestens ein Zeichen als Alphabet an.')
-  if (symbols.length > 10) return fail('Das Alphabet darf höchstens 10 Zeichen haben.')
+  if (!symbols.length) return fail(tr('Gib mindestens ein Zeichen als Alphabet an.', 'Enter at least one symbol for the alphabet.'))
+  if (symbols.length > 10) return fail(tr('Das Alphabet darf höchstens 10 Zeichen haben.', 'The alphabet can have at most 10 symbols.'))
   for (const row of rows.value) {
     const used = row.kind === 'pattern' ? row.text.replace(/[|*+?().ε\s]/g, '') : row.text
-    if (hasText(row) && !row.text && row.kind !== 'equals') return fail('Fülle alle Bedingungen aus.')
-    if (isPosition(row) && [...row.text].length !== 1) return fail('An einer Stelle steht genau ein Zeichen.')
+    if (hasText(row) && !row.text && row.kind !== 'equals') return fail(tr('Fülle alle Bedingungen aus.', 'Fill in all conditions.'))
+    if (isPosition(row) && [...row.text].length !== 1) return fail(tr('An einer Stelle steht genau ein Zeichen.', 'A position holds exactly one symbol.'))
     const foreign = hasText(row) && [...used].find((c) => !symbols.includes(c))
-    if (foreign) return fail(`„${foreign}“ fehlt im Alphabet.`)
+    if (foreign) return fail(tr(`„${foreign}“ fehlt im Alphabet.`, `“${foreign}” is missing from the alphabet.`))
     if (!hasText(row) || hasCompare(row) || isPosition(row)) {
       if (!Number.isInteger(row.n) || row.n < (needsPositive(row) ? 1 : 0) || row.n > 99) {
-        return fail(`Gib eine ganze Zahl von ${needsPositive(row) ? 1 : 0} bis 99 ein.`)
+        return fail(tr(`Gib eine ganze Zahl von ${needsPositive(row) ? 1 : 0} bis 99 ein.`, `Enter a whole number from ${needsPositive(row) ? 1 : 0} to 99.`))
       }
     }
-    if (row.kind === 'divisible' && symbols.some((c) => c !== '0' && c !== '1')) return fail('Binärzahlen bestehen nur aus 0 und 1.')
+    if (row.kind === 'divisible' && symbols.some((c) => c !== '0' && c !== '1')) return fail(tr('Binärzahlen bestehen nur aus 0 und 1.', 'Binary numbers consist of 0 and 1 only.'))
   }
   try {
     const machine = machineFor(toLanguage({ clauses: rows.value.map(toClause), combine: combine.value }))
     const table = smallestTable(machine, symbols)
-    if (table.next.length > MAX_DRAWN) return fail(`Dafür wären ${table.next.length} Zustände nötig. Mehr als ${MAX_DRAWN} werden unübersichtlich.`)
-    if (!table.final.includes(true)) return fail('Kein Wort erfüllt diese Bedingungen.')
+    if (table.next.length > MAX_DRAWN) return fail(tr(`Dafür wären ${table.next.length} Zustände nötig. Mehr als ${MAX_DRAWN} werden unübersichtlich.`, `This would need ${table.next.length} states. More than ${MAX_DRAWN} are hard to read.`))
+    if (!table.final.includes(true)) return fail(tr('Kein Wort erfüllt diese Bedingungen.', 'No word meets these conditions.'))
     return { table, words: shortestWords(machine, symbols, 5) }
   } catch (e) {
     if (e instanceof LanguageError) return fail(e.message)
@@ -199,10 +200,16 @@ const result = computed(() => {
 const built = computed(() => (result.value && 'table' in result.value ? result.value : null))
 const error = computed(() => (result.value && 'error' in result.value ? result.value.error : ''))
 
+const sizeText = (count: number) =>
+  tr(
+    `Kleinster DEA mit ${count} ${count === 1 ? 'Zustand' : 'Zuständen'}, ohne Fangzustand`,
+    `Smallest DFA with ${count} ${count === 1 ? 'state' : 'states'}, not counting a trap state`,
+  )
+
 const create = () => {
   if (!built.value) return
   const { table, words } = built.value
-  const name = sentence.value.trim() || 'Aus Bedingungen'
+  const name = sentence.value.trim() || tr('Aus Bedingungen', 'From conditions')
   const tests = [
     ...words.accepted.slice(0, 3).map((input) => ({ input, expectedAccepted: true })),
     ...words.rejected.slice(0, 3).map((input) => ({ input, expectedAccepted: false })),
@@ -223,7 +230,7 @@ defineExpose({ create, canCreate: computed(() => built.value !== null && !isRead
 <template>
   <div class="space-y-5 text-sm">
     <div>
-      <label for="language-description" class="mb-1.5 block font-medium">Welche Wörter soll der DEA akzeptieren?</label>
+      <label for="language-description" class="mb-1.5 block font-medium">{{ tr('Welche Wörter soll der DEA akzeptieren?', 'Which words should the DFA accept?') }}</label>
       <div class="flex items-end gap-2">
         <textarea
           id="language-description"
@@ -231,47 +238,47 @@ defineExpose({ create, canCreate: computed(() => built.value !== null && !isRead
           rows="2"
           class="field min-w-0 flex-1 resize-none py-2"
           :maxlength="MAX_SENTENCE"
-          placeholder="z. B. endet auf ab und enthält mindestens zwei b"
+          :placeholder="tr('z. B. endet auf ab und enthält mindestens zwei b', 'e.g. ends in ab and contains at least two b')"
           autofocus
           @keydown="onKeydown"
         />
-        <button type="button" class="btn btn-outline" :disabled="!sentence.trim() || isReading || aiState.status !== 'idle'" @click="read">Lesen</button>
+        <button type="button" class="btn btn-outline" :disabled="!sentence.trim() || isReading || aiState.status !== 'idle'" @click="read">{{ tr('Lesen', 'Read') }}</button>
       </div>
       <p v-if="isReading" class="mt-2 text-muted-foreground" role="status">
-        {{ aiState.status === 'loading' ? 'Modell wird gestartet …' : 'Die KI liest den Satz …' }}
+        {{ aiState.status === 'loading' ? tr('Modell wird gestartet …', 'Starting the model …') : tr('Die KI liest den Satz …', 'The AI is reading the sentence …') }}
       </p>
       <p v-if="message" class="mt-2 leading-relaxed text-destructive" role="alert">{{ message }}</p>
       <button v-if="!rows.length && !isReading" type="button" class="mt-2 font-medium underline underline-offset-4" @click="addRow">
-        Bedingungen selbst zusammenstellen
+        {{ tr('Bedingungen selbst zusammenstellen', 'Put the conditions together yourself') }}
       </button>
     </div>
 
     <template v-if="rows.length">
       <fieldset>
-        <legend class="font-medium">{{ sentence.trim() && !message ? 'So verstanden' : 'Bedingungen' }}</legend>
-        <p v-if="isFromModel" class="mt-0.5 text-warning">Von der KI gelesen. Prüfe, ob das gemeint war.</p>
+        <legend class="font-medium">{{ sentence.trim() && !message ? tr('So verstanden', 'Understood as') : tr('Bedingungen', 'Conditions') }}</legend>
+        <p v-if="isFromModel" class="mt-0.5 text-warning">{{ tr('Von der KI gelesen. Prüfe, ob das gemeint war.', 'Read by the AI. Check that this is what you meant.') }}</p>
         <ul class="mt-2 space-y-2">
           <li v-for="(row, i) in rows" :key="i" class="flex flex-wrap items-center gap-2">
-            <select v-if="i > 0" v-model="combine" class="field h-9 w-20 px-1.5" aria-label="Verbindung">
-              <option value="all">und</option>
-              <option value="any">oder</option>
+            <select v-if="i > 0" v-model="combine" class="field h-9 w-20 px-1.5" :aria-label="tr('Verbindung', 'Connection')">
+              <option value="all">{{ tr('und', 'and') }}</option>
+              <option value="any">{{ tr('oder', 'or') }}</option>
             </select>
-            <span v-else-if="rows.length > 1" class="w-20 pl-2 text-muted-foreground">Das Wort</span>
-            <select v-model="row.kind" class="field h-9 px-1.5" aria-label="Bedingung">
-              <option v-for="(label, kind) in KINDS" :key="kind" :value="kind">{{ label }}</option>
+            <span v-else-if="rows.length > 1" class="w-20 pl-2 text-muted-foreground">{{ tr('Das Wort', 'The word') }}</span>
+            <select v-model="row.kind" class="field h-9 px-1.5" :aria-label="tr('Bedingung', 'Condition')">
+              <option v-for="(label, kind) in kinds" :key="kind" :value="kind">{{ label }}</option>
             </select>
-            <input v-if="isPosition(row)" v-model.number="row.n" type="number" min="1" max="99" class="field h-9 w-16" aria-label="Stelle" />
-            <span v-if="isPosition(row)">ist</span>
-            <input v-if="hasText(row)" v-model.trim="row.text" class="field h-9 w-24 font-mono" maxlength="40" autocomplete="off" spellcheck="false" :placeholder="row.kind === 'pattern' ? 'a*b+' : row.kind === 'equals' ? 'ε' : ''" aria-label="Zeichen" />
-            <select v-if="hasCompare(row)" v-model="row.compare" class="field h-9 px-1.5" aria-label="Vergleich">
-              <option v-for="(label, compare) in COMPARES" :key="compare" :value="compare">{{ label }}</option>
+            <input v-if="isPosition(row)" v-model.number="row.n" type="number" min="1" max="99" class="field h-9 w-16" :aria-label="tr('Stelle', 'Position')" />
+            <span v-if="isPosition(row)">{{ tr('ist', 'is') }}</span>
+            <input v-if="hasText(row)" v-model.trim="row.text" class="field h-9 w-24 font-mono" maxlength="40" autocomplete="off" spellcheck="false" :placeholder="row.kind === 'pattern' ? 'a*b+' : row.kind === 'equals' ? 'ε' : ''" :aria-label="tr('Zeichen', 'Symbols')" />
+            <select v-if="hasCompare(row)" v-model="row.compare" class="field h-9 px-1.5" :aria-label="tr('Vergleich', 'Comparison')">
+              <option v-for="(label, compare) in compares" :key="compare" :value="compare">{{ label }}</option>
             </select>
-            <input v-if="hasCompare(row) || row.kind === 'divisible'" v-model.number="row.n" type="number" min="0" max="99" class="field h-9 w-16" aria-label="Zahl" />
-            <label class="flex cursor-pointer items-center gap-1.5 pl-1"><input v-model="row.negated" type="checkbox" class="accent-primary" />nicht</label>
-            <button type="button" class="icon-btn ml-auto hover:!text-destructive" title="Bedingung entfernen" aria-label="Bedingung entfernen" @click="rows.splice(i, 1)"><Trash2 /></button>
+            <input v-if="hasCompare(row) || row.kind === 'divisible'" v-model.number="row.n" type="number" min="0" max="99" class="field h-9 w-16" :aria-label="tr('Zahl', 'Number')" />
+            <label class="flex cursor-pointer items-center gap-1.5 pl-1"><input v-model="row.negated" type="checkbox" class="accent-primary" />{{ tr('nicht', 'not') }}</label>
+            <button type="button" class="icon-btn ml-auto hover:!text-destructive" :title="tr('Bedingung entfernen', 'Remove condition')" :aria-label="tr('Bedingung entfernen', 'Remove condition')" @click="rows.splice(i, 1)"><Trash2 /></button>
           </li>
         </ul>
-        <button type="button" class="tool -ml-2 mt-2" @click="addRow"><Plus />Bedingung hinzufügen</button>
+        <button type="button" class="tool -ml-2 mt-2" @click="addRow"><Plus />{{ tr('Bedingung hinzufügen', 'Add condition') }}</button>
       </fieldset>
 
       <label class="flex items-center gap-3">
@@ -281,12 +288,12 @@ defineExpose({ create, canCreate: computed(() => built.value !== null && !isRead
 
       <p v-if="error" class="text-destructive" role="status">{{ error }}</p>
       <dl v-else-if="built" class="rounded-md border px-3 py-2.5 leading-relaxed">
-        <dt class="font-medium text-success">Akzeptiert</dt>
+        <dt class="font-medium text-success">{{ tr('Akzeptiert', 'Accepted') }}</dt>
         <dd class="break-words font-mono">{{ listWords(built.words.accepted) }}</dd>
-        <dt class="mt-1.5 font-medium text-destructive">Abgelehnt</dt>
+        <dt class="mt-1.5 font-medium text-destructive">{{ tr('Abgelehnt', 'Rejected') }}</dt>
         <dd class="break-words font-mono">{{ listWords(built.words.rejected) }}</dd>
-        <dt class="sr-only">Größe</dt>
-        <dd class="mt-1.5 text-muted-foreground">Kleinster DEA mit {{ built.table.next.length }} {{ built.table.next.length === 1 ? 'Zustand' : 'Zuständen' }}, ohne Fangzustand</dd>
+        <dt class="sr-only">{{ tr('Größe', 'Size') }}</dt>
+        <dd class="mt-1.5 text-muted-foreground">{{ sizeText(built.table.next.length) }}</dd>
       </dl>
     </template>
   </div>

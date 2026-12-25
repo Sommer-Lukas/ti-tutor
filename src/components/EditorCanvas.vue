@@ -29,9 +29,9 @@ import {
   Spline,
   Trash2,
   Undo2,
+  WandSparkles,
 } from 'lucide-vue-next'
 import { currentProject, validationResult } from '@/lib/automatonStore'
-import { formatTransitionLabel } from '@/lib/automatonTypes'
 import type { State, Transition } from '@/lib/automaton'
 import type { Move } from '@/lib/run'
 import {
@@ -60,11 +60,13 @@ import {
   resetHistory,
   undo,
 } from '@/lib/history'
-import { applyTMAction, parsePDA, parseTM, toNotation } from '@/lib/transitionNotation'
+import { applyTMAction, canvasLabel, parsePDA, parseTM, toNotation } from '@/lib/transitionNotation'
 import type { PDAFields } from '@/lib/transitionNotation'
 import { isDark } from '@/lib/darkMode'
+import { tidyUp } from '@/lib/layout'
 import PDATransitionEditor from './PDATransitionEditor.vue'
 import TMTransitionEditor from './TMTransitionEditor.vue'
+import { tr } from '@/lib/i18n'
 
 const props = defineProps<{
   /** State(s) highlighted during a simulation. */
@@ -265,6 +267,14 @@ const resetShape = () => {
   })
 }
 
+const arrangeStates = () => {
+  const { type, states, transitions } = currentProject.value
+  if (isLocked.value || states.length < 2) return
+  change(() => tidyUp(type, states, transitions))
+  clearSelection()
+  fitView()
+}
+
 const runHistory = (action: typeof undo) => {
   if (isLocked.value) return
   action(currentProject.value)
@@ -288,8 +298,8 @@ const labelNote = ref('')
 
 const labelPlaceholder = computed(() => ({ DFA: 'a', NFA: 'a', PDA: 'a,$/aa', TM: 'a/R' })[type.value])
 const labelFormat = computed(() => {
-  if (type.value === 'PDA') return 'Eingabe,Kellerspitze/Push'
-  if (type.value === 'TM') return 'Lesen/Schreiben, L oder R'
+  if (type.value === 'PDA') return tr('Eingabe,Kellerspitze/Push', 'input,stack top/push')
+  if (type.value === 'TM') return tr('Lesen/Schreiben, L oder R', 'read/write, L or R')
   return ''
 })
 
@@ -326,7 +336,7 @@ const onLabelInput = async (event: Event) => {
   } else {
     const symbol = text.slice(-1)
     if (symbol === 'ε' && type.value === 'NFA') {
-      labelNote.value = 'Im NEA sind keine ε-Übergänge erlaubt.'
+      labelNote.value = tr('Im NEA sind keine ε-Übergänge erlaubt.', 'NFAs cannot have ε-transitions here.')
     } else {
       draft.value = symbol
       change(() => (transition.symbol = symbol), group)
@@ -542,17 +552,6 @@ const buildStyle = () => {
   ] as unknown as cytoscape.StylesheetJson
 }
 
-const getEdgeLabel = (t: Transition): string => {
-  if (type.value === 'TM') return `${t.symbol || '?'}/${t.tmWrite ?? t.tmMove ?? '?'}`
-  if (type.value !== 'PDA' && !t.symbol) return '?'
-  return formatTransitionLabel(type.value, {
-    symbol: t.symbol,
-    input: t.pdaInput,
-    stackTop: t.pdaStackTop,
-    stackPush: t.pdaStackPush,
-  })
-}
-
 /** States with the positions currently on screen (they lead the model mid-drag). */
 const liveStates = (): State[] =>
   currentProject.value.states.map((s) => {
@@ -701,7 +700,7 @@ const syncToCytoscape = () => {
 
     for (const t of transitions) {
       const edge = cy!.$id(t.id)
-      const label = getEdgeLabel(t)
+      const label = canvasLabel(t, type.value)
       if (edge.length) edge.data('label', label)
       else cy!.add({ data: { id: t.id, source: t.from, target: t.to, label } })
     }
@@ -1349,44 +1348,48 @@ watch(isLocked, (locked) => {
     </svg>
 
     <!-- Toolbar -->
-    <div v-if="!isLocked" class="floating absolute left-1/2 top-3 -translate-x-1/2" role="toolbar" aria-label="Werkzeuge">
-      <button class="tool" title="Zustand hinzufügen (Doppelklick auf die Fläche)" @click="addStateInView">
+    <div v-if="!isLocked" class="floating absolute left-1/2 top-3 -translate-x-1/2" role="toolbar" :aria-label="tr('Werkzeuge', 'Tools')">
+      <button class="tool" :title="tr('Zustand hinzufügen (Doppelklick auf die Fläche)', 'Add a state (double-click the canvas)')" @click="addStateInView">
         <Plus />
-        <span>Zustand</span>
+        <span>{{ tr('Zustand', 'State') }}</span>
       </button>
       <button
         class="tool"
         :class="{ 'is-on': connection }"
         :aria-pressed="!!connection"
-        title="Übergang erstellen (oder vom Rand eines Zustands ziehen)"
+        :title="tr('Übergang erstellen (oder vom Rand eines Zustands ziehen)', 'Add a transition (or drag from the edge of a state)')"
         @click="toggleConnecting"
       >
         <MoveRight />
-        <span>Übergang</span>
+        <span>{{ tr('Übergang', 'Transition') }}</span>
       </button>
       <span class="divider"></span>
-      <button class="tool" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" :disabled="!canUndo" @click="runHistory(undo)">
+      <button class="tool" :title="tr('Rückgängig (Strg+Z)', 'Undo (Ctrl+Z)')" :aria-label="tr('Rückgängig', 'Undo')" :disabled="!canUndo" @click="runHistory(undo)">
         <Undo2 />
       </button>
-      <button class="tool" title="Wiederholen (Strg+Umschalt+Z)" aria-label="Wiederholen" :disabled="!canRedo" @click="runHistory(redo)">
+      <button class="tool" :title="tr('Wiederholen (Strg+Umschalt+Z)', 'Redo (Ctrl+Shift+Z)')" :aria-label="tr('Wiederholen', 'Redo')" :disabled="!canRedo" @click="runHistory(redo)">
         <Redo2 />
+      </button>
+      <button class="tool" :title="tr('Zustände übersichtlich anordnen', 'Arrange the states clearly')" :disabled="currentProject.states.length < 2" @click="arrangeStates">
+        <WandSparkles />
+        <span class="max-md:sr-only">{{ tr('Aufräumen', 'Tidy up') }}</span>
       </button>
     </div>
 
     <!-- Zoom -->
-    <div class="floating absolute bottom-3 left-3" role="group" aria-label="Ansicht">
-      <button class="tool" title="Verkleinern" aria-label="Verkleinern" @click="zoomBy(1 / 1.2)"><Minus /></button>
-      <span class="w-11 text-center text-xs tabular-nums text-muted-foreground">{{ Math.round(viewport.zoom * 100) }} %</span>
-      <button class="tool" title="Vergrößern" aria-label="Vergrößern" @click="zoomBy(1.2)"><Plus /></button>
-      <button class="tool" title="Alles anzeigen" aria-label="Alles anzeigen" @click="fitView"><Maximize /></button>
+    <div class="floating absolute bottom-3 left-3" role="group" :aria-label="tr('Ansicht', 'View')">
+      <button class="tool" :title="tr('Verkleinern', 'Zoom out')" :aria-label="tr('Verkleinern', 'Zoom out')" @click="zoomBy(1 / 1.2)"><Minus /></button>
+      <span class="w-11 text-center text-xs tabular-nums text-muted-foreground">{{ Math.round(viewport.zoom * 100) }}{{ tr(' %', '%') }}</span>
+      <button class="tool" :title="tr('Vergrößern', 'Zoom in')" :aria-label="tr('Vergrößern', 'Zoom in')" @click="zoomBy(1.2)"><Plus /></button>
+      <button class="tool" :title="tr('Alles anzeigen', 'Show everything')" :aria-label="tr('Alles anzeigen', 'Show everything')" @click="fitView"><Maximize /></button>
     </div>
 
     <!-- Hint for the current step -->
     <p v-if="connection && !isLocked" class="hint" role="status">
-      {{ connection.source ? 'Zielzustand wählen, Esc bricht ab' : 'Ausgangszustand wählen, Esc bricht ab' }}
+      {{ connection.source ? tr('Zielzustand wählen, Esc bricht ab', 'Choose the target state, Esc cancels') : tr('Ausgangszustand wählen, Esc bricht ab', 'Choose the first state, Esc cancels') }}
     </p>
     <p v-else-if="!currentProject.states.length && !isLocked" class="hint">
-      Doppelklick auf die Fläche legt einen Zustand an
+      {{ tr('Doppelklick auf die Fläche legt einen Zustand an', 'Double-click the canvas to add a state') }}
     </p>
 
     <!-- Actions for the selection -->
@@ -1403,21 +1406,21 @@ watch(isLocked, (locked) => {
           class="field h-8 text-center font-mono"
           :class="hasDialogEditor ? 'w-28' : 'w-12'"
           :placeholder="labelPlaceholder"
-          aria-label="Beschriftung des Übergangs"
+          :aria-label="tr('Beschriftung des Übergangs', 'Label of the transition')"
           autocomplete="off"
           spellcheck="false"
           @input="onLabelInput"
           @compositionend="onLabelInput"
           @keydown="onFieldKeydown"
         />
-        <button v-if="type === 'PDA'" class="tool font-mono" title="ε einfügen" @click="insertEpsilon">ε</button>
-        <button v-if="hasDialogEditor" class="tool" title="Im Dialog bearbeiten (Doppelklick)" aria-label="Im Dialog bearbeiten" @click="openEditor(selectedTransition.id)">
+        <button v-if="type === 'PDA'" class="tool font-mono" :title="tr('ε einfügen', 'Insert ε')" @click="insertEpsilon">ε</button>
+        <button v-if="hasDialogEditor" class="tool" :title="tr('Im Dialog bearbeiten (Doppelklick)', 'Edit in a dialog (double-click)')" :aria-label="tr('Im Dialog bearbeiten', 'Edit in a dialog')" @click="openEditor(selectedTransition.id)">
           <SlidersHorizontal />
         </button>
-        <button v-if="hasCustomShape" class="tool" title="Form zurücksetzen" aria-label="Form zurücksetzen" @click="resetShape">
+        <button v-if="hasCustomShape" class="tool" :title="tr('Form zurücksetzen', 'Reset the shape')" :aria-label="tr('Form zurücksetzen', 'Reset the shape')" @click="resetShape">
           <RotateCcw />
         </button>
-        <button class="tool is-danger" title="Übergang löschen (Entf)" aria-label="Übergang löschen" @click="deleteSelected">
+        <button class="tool is-danger" :title="tr('Übergang löschen (Entf)', 'Delete transition (Del)')" :aria-label="tr('Übergang löschen', 'Delete transition')" @click="deleteSelected">
           <Trash2 />
         </button>
       </div>
@@ -1428,27 +1431,27 @@ watch(isLocked, (locked) => {
           ref="nameField"
           :value="selectedState.label"
           class="field h-8 w-20 text-center"
-          aria-label="Name des Zustands"
+          :aria-label="tr('Name des Zustands', 'Name of the state')"
           autocomplete="off"
           spellcheck="false"
           @input="onRename"
           @blur="finishRename"
           @keydown="onFieldKeydown"
         />
-        <span v-else class="px-2 text-sm text-muted-foreground">{{ selectedStates.length }} Zustände</span>
-        <button class="tool" :class="{ 'is-on': selectedStates.every((s) => s.isStart) }" :aria-pressed="selectedStates.every((s) => s.isStart)" title="Startzustand" @click="toggleStart">
+        <span v-else class="px-2 text-sm text-muted-foreground">{{ selectedStates.length }} {{ tr('Zustände', 'states') }}</span>
+        <button class="tool" :class="{ 'is-on': selectedStates.every((s) => s.isStart) }" :aria-pressed="selectedStates.every((s) => s.isStart)" :title="tr('Startzustand', 'Start state')" @click="toggleStart">
           <MoveRight />
           <span>Start</span>
         </button>
-        <button class="tool" :class="{ 'is-on': selectedStates.every((s) => s.isFinal) }" :aria-pressed="selectedStates.every((s) => s.isFinal)" title="Endzustand (Doppelklick)" @click="toggleFinal">
+        <button class="tool" :class="{ 'is-on': selectedStates.every((s) => s.isFinal) }" :aria-pressed="selectedStates.every((s) => s.isFinal)" :title="tr('Endzustand (Doppelklick)', 'Final state (double-click)')" @click="toggleFinal">
           <CircleDot />
-          <span>Ende</span>
+          <span>{{ tr('Ende', 'Final') }}</span>
         </button>
-        <button v-if="selectedState" class="tool" title="Schleife hinzufügen" @click="addTransition(selectedState.id, selectedState.id)">
+        <button v-if="selectedState" class="tool" :title="tr('Schleife hinzufügen', 'Add a loop')" @click="addTransition(selectedState.id, selectedState.id)">
           <Spline />
-          <span>Schleife</span>
+          <span>{{ tr('Schleife', 'Loop') }}</span>
         </button>
-        <button class="tool is-danger" title="Löschen (Entf)" aria-label="Löschen" @click="deleteSelected">
+        <button class="tool is-danger" :title="tr('Löschen (Entf)', 'Delete (Del)')" :aria-label="tr('Löschen', 'Delete')" @click="deleteSelected">
           <Trash2 />
         </button>
       </div>
