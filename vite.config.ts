@@ -4,6 +4,8 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 
+import { sitePages } from './src/site/plugin'
+
 // Allows the AI to use several processor cores when there is no graphics card.
 // The live site gets the same headers from public/staticwebapp.config.json.
 const headers = {
@@ -13,7 +15,7 @@ const headers = {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [vue(), vueDevTools()],
+  plugins: [vue(), vueDevTools(), sitePages()],
   server: { headers },
   preview: { headers },
   worker: { format: 'es' },

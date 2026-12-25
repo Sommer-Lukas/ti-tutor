@@ -7,7 +7,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { BookOpen, PanelLeftClose, PanelLeftOpen, Plus, Upload } from 'lucide-vue-next'
+import { BookOpen, GraduationCap, PanelLeftClose, PanelLeftOpen, Plus, Upload } from 'lucide-vue-next'
 import AppDialog from '@/components/AppDialog.vue'
 import NewAutomatonDialog from '@/components/NewAutomatonDialog.vue'
 import ProjectActionsMenu from '@/components/ProjectActionsMenu.vue'
@@ -66,6 +66,10 @@ onUnmounted(() => window.removeEventListener('open-new-automaton-dialog', openNe
           <span class="ml-auto text-xs tabular-nums text-muted-foreground">{{ stats.completed }}/{{ stats.total }}</span>
         </template>
       </button>
+      <a class="row" :class="{ 'is-icon': !isOpen }" title="Grundlagen" href="/automaten">
+        <GraduationCap />
+        <span v-if="isOpen">Grundlagen</span>
+      </a>
       <button type="button" class="row" :class="{ 'is-icon': !isOpen }" title="Neuer Automat" @click="showNewDialog = true">
         <Plus />
         <span v-if="isOpen">Neuer Automat</span>

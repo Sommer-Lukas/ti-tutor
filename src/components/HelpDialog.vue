@@ -76,5 +76,10 @@ const sections = computed<{ title: string; rows: [string, string][] }[]>(() => [
         </div>
       </dl>
     </section>
+    <p class="mt-5 border-t pt-4 text-sm text-muted-foreground">
+      Entwickelt von <a class="link" href="https://sommer-lukas.github.io/">Lukas Sommer</a>, auch auf
+      <a class="link" href="https://github.com/Sommer-Lukas">GitHub</a> und
+      <a class="link" href="https://www.linkedin.com/in/sommer-lukas/">LinkedIn</a>.
+    </p>
   </AppDialog>
 </template>

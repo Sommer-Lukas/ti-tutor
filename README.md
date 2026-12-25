@@ -42,6 +42,7 @@ Key modules:
 - src/components/TestPanel.vue: test management and pass/fail summaries
 - src/lib/run.ts, src/lib/playback.ts: simulation prepared for display and its timeline
 - src/components/simulation/: views of a run, one per automaton type
+- src/site/: static pages in German and English (overview, one page per automaton type, one per exercise), sitemap and robots.txt, generated during the build
 
 ## Getting started
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { EXERCISES, getExercisesByType } from '../lib/exerciseStore'
+import { getExercisesByType } from '../lib/exerciseStore'
+import { EXERCISES } from '../lib/exercises'
 
 const getExerciseById = (id: string) => {
   const exercise = EXERCISES.find((entry) => entry.id === id)

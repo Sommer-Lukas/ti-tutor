@@ -1,11 +1,23 @@
 <!doctype html>
-<html lang="">
+<html lang="de">
   <head>
     <meta charset="UTF-8" />
     <meta name="google-site-verification" content="TqfxXdmdiQAzGMI3kM4nTdiBIsELhXfc4T1t9nimv0o" />
     <link rel="icon" href="/Stateflow-logo.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Stateflow</title>
+    <title>Stateflow: Automaten-Simulator für DEA, NEA, PDA und TM</title>
+    <meta name="description" content="Endliche Automaten, Kellerautomaten und Turingmaschinen im Browser zeichnen, Schritt für Schritt simulieren und testen. Mit 37 Aufgaben, kostenlos." />
+    <link rel="canonical" href="https://www.stateflow.top/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Stateflow" />
+    <meta property="og:locale" content="de_DE" />
+    <meta property="og:title" content="Stateflow: Automaten-Simulator für DEA, NEA, PDA und TM" />
+    <meta property="og:description" content="Automaten im Browser zeichnen, Schritt für Schritt simulieren und testen. Mit 37 Aufgaben, kostenlos." />
+    <meta property="og:url" content="https://www.stateflow.top/" />
+    <meta property="og:image" content="https://www.stateflow.top/og-de.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -13,6 +25,7 @@
   "name": "Stateflow",
   "alternateName": "Stateflow Automata Workbench",
   "url": "https://www.stateflow.top",
+  "image": "https://www.stateflow.top/og-de.png",
   "description": "Visual automata workbench — build, simulate and test DFA, NFA, PDA and Turing Machines directly in the browser. Features an interactive canvas editor, step-by-step simulation with PDA stack and Turing Machine tape visualization, a batch test runner, and a rule-based structural validator.",
   "applicationCategory": "EducationalApplication",
   "applicationSubCategory": "Computer Science Education",
@@ -21,12 +34,12 @@
   "inLanguage": "de",
   "isAccessibleForFree": true,
   "datePublished": "2026-02",
-  "dateModified": "2026-06",
+  "dateModified": "2026-12",
 
   "author": {
     "@type": "Person",
     "name": "Lukas Sommer",
-    "url": "https://sommer-lukas.github.io",
+    "url": "https://sommer-lukas.github.io/",
     "sameAs": [
       "https://github.com/Sommer-Lukas",
       "https://www.linkedin.com/in/sommer-lukas/"
@@ -116,7 +129,9 @@
     "Turing Machine simulation with tape visualization",
     "Batch test runner for multiple input strings",
     "Rule-based structural validator",
-    "Export and import of automata definitions"
+    "Export and import of automata definitions",
+    "37 exercises with automatic checks",
+    "Optional AI explanations that run entirely in the browser"
   ],
 
   "usageInfo": "https://www.stateflow.top",
@@ -135,6 +150,19 @@
   </head>
   <body>
     <div id="app"></div>
+    <noscript>
+      <h1>Stateflow: Automaten-Simulator für DEA, NEA, Kellerautomaten und Turingmaschinen</h1>
+      <p>Der Editor braucht JavaScript. Diese Seiten kannst du auch ohne lesen:</p>
+      <ul>
+        <li><a href="/automaten">Automatentheorie im Browser üben</a></li>
+        <li><a href="/dea-simulator">DEA-Simulator</a></li>
+        <li><a href="/nea-simulator">NEA-Simulator</a></li>
+        <li><a href="/kellerautomat-simulator">Kellerautomat-Simulator</a></li>
+        <li><a href="/turingmaschine-simulator">Turingmaschine-Simulator</a></li>
+        <li><a href="/aufgaben">Aufgaben zur Automatentheorie</a></li>
+        <li><a href="/en" lang="en">Automata simulator in English</a></li>
+      </ul>
+    </noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

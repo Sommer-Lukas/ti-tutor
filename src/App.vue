@@ -10,7 +10,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 
 // -- Icon imports (lucide-vue-next) ----------------------------------------
 import {
@@ -67,6 +67,7 @@ import type { SimulationResult } from '@/lib/automatonSimulator'
 import { usePlayback } from '@/lib/playback'
 import { buildRun, decidingStates } from '@/lib/run'
 import type { Run } from '@/lib/run'
+import { openFromAddress } from '@/lib/deepLink'
 import { aiSettings, aiState, detectSupport, isReady, support } from '@/lib/ai/engine'
 import type { TestInput } from '@/lib/ai/facts'
 
@@ -516,6 +517,9 @@ const leaveExercise = () => {
   selectedTestCase.value = null
 }
 
+// Pages outside the editor link to exercises and example automata.
+onMounted(openFromAddress)
+
 /** Programmatically opens the sidebar and dispatches a custom event to show the new-project dialog. */
 const triggerNewProject = () => {
   isSidebarOpen.value = true
@@ -601,6 +605,9 @@ const triggerNewProject = () => {
             <button type="button" class="btn btn-primary" @click="triggerNewProject"><Plus />Neuen Automaten erstellen</button>
             <button type="button" class="btn btn-outline" @click="enterExerciseMode()">Aufgaben ansehen</button>
           </div>
+          <p class="mt-5 text-sm text-muted-foreground">
+            Neu in der Automatentheorie? <a class="link" href="/automaten">Grundlagen lesen</a>
+          </p>
         </div>
       </div>
 
