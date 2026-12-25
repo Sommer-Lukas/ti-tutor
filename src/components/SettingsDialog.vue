@@ -1,5 +1,5 @@
 <!--
-  SettingsDialog.vue — Switch for the AI explanations and management of the
+  SettingsDialog.vue — Switches for the AI features and management of the
   downloaded language model.
 -->
 
@@ -70,33 +70,46 @@ const remove = async (key: ModelKey) => {
   removing.value = false
 }
 
-const setEnabled = (enabled: boolean) => {
-  aiSettings.enabled = enabled
-  if (!enabled) shutdown()
+const SWITCHES = [
+  {
+    key: 'enabled',
+    title: 'Erklären',
+    text: 'Erklärt Testergebnisse, beantwortet Fragen im Chat und gibt Tipps zu Aufgaben.',
+  },
+  {
+    key: 'create',
+    title: 'Erstellen',
+    text: 'Baut aus einer Beschreibung wie „endet auf ab“ einen fertigen DEA. Zu finden unter „Neuer Automat“.',
+  },
+] as const
+
+const toggle = (key: 'enabled' | 'create', isOn: boolean) => {
+  aiSettings[key] = isOn
+  if (!aiSettings.enabled && !aiSettings.create) shutdown()
 }
 </script>
 
 <template>
   <AppDialog :open="open" title="Einstellungen" width="35rem" @close="emit('close')">
-    <label class="flex cursor-pointer items-start justify-between gap-6">
+    <h3 class="text-sm font-medium">KI-Funktionen</h3>
+    <p class="mt-0.5 text-sm leading-relaxed text-muted-foreground">Ausgeschaltet verschwinden alle Knöpfe dazu.</p>
+    <label v-for="s in SWITCHES" :key="s.key" class="mt-3 flex cursor-pointer items-start justify-between gap-6">
       <span>
-        <span class="block text-sm font-medium">KI-Erklärungen</span>
-        <span class="mt-0.5 block text-sm leading-relaxed text-muted-foreground">
-          Erklärt Testergebnisse und beantwortet Fragen im Chat. Ausgeschaltet verschwinden alle Knöpfe dazu.
-        </span>
+        <span class="block text-sm font-medium">{{ s.title }}</span>
+        <span class="mt-0.5 block text-sm leading-relaxed text-muted-foreground">{{ s.text }}</span>
       </span>
       <input
         type="checkbox"
         role="switch"
         class="switch"
-        :checked="aiSettings.enabled"
-        @change="setEnabled(($event.target as HTMLInputElement).checked)"
+        :checked="aiSettings[s.key]"
+        @change="toggle(s.key, ($event.target as HTMLInputElement).checked)"
       />
     </label>
 
-    <div v-if="aiSettings.enabled" class="mt-5 border-t pt-4 text-sm">
+    <div v-if="aiSettings.enabled || aiSettings.create" class="mt-5 border-t pt-4 text-sm">
       <p v-if="support === 'no'" class="leading-relaxed">
-        Dieser Browser kann das Sprachmodell nicht ausführen. Ablauf, Grund und Tipps zu deinen Tests bekommst du trotzdem.
+        Dieser Browser kann das Sprachmodell nicht ausführen. Abläufe, Tipps und einfache Beschreibungen funktionieren trotzdem.
       </p>
       <template v-else>
         <h3 class="font-medium">Sprachmodell</h3>

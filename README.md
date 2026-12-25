@@ -16,6 +16,8 @@ Deployed on Azure Static Web Apps: https://www.stateflow.top
 - Optional exercise mode for guided tasks
 - Import and export of automata as JSON files
 - Optional AI chat and explanations for test results, running entirely in the browser (WebLLM on the graphics card, wllama on the processor)
+- Optional: build a DFA from a description such as "ends in ab and contains at least two b" (common phrasings need no model)
+- Step-by-step hints for exercises; DFA and NFA solutions are compared exactly with the wanted language, PDA and TM solutions on many words
 - Answers are checked against the simulator and corrected in a loop; four models to choose from
 
 ## Tech stack
@@ -39,6 +41,7 @@ Key modules:
 - src/lib/automatonSimulator.ts: simulation engine for DFA, NFA, PDA, TM
 - src/lib/automatonValidator.ts: rule checks and reachability analysis
 - src/lib/ai/: simulator facts, single-change search, definitions, prompt, answer check and the worker behind the AI chat
+- src/lib/language.ts, phrases.ts, solutions.ts: languages as conditions, reading them from a sentence, and the wanted language of every exercise
 - src/components/TestPanel.vue: test management and pass/fail summaries
 - src/lib/run.ts, src/lib/playback.ts: simulation prepared for display and its timeline
 - src/components/simulation/: views of a run, one per automaton type

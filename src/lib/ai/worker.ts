@@ -16,7 +16,8 @@ export type ModelFile = { engine: 'webllm'; id: string } | { engine: 'wllama'; i
 
 export type Request =
   | { type: 'load'; model: ModelFile; allowDownload: boolean }
-  | { type: 'ask'; messages: PromptMessage[] }
+  /** With a JSON schema the answer always has that structure. */
+  | { type: 'ask'; messages: PromptMessage[]; schema?: object }
   | { type: 'delete'; models: ModelFile[] }
 
 export type Reply =
@@ -35,7 +36,7 @@ type Report = (message: Reply) => void
 
 interface Engine {
   /** Yields the answer piece by piece until it is complete or stopped. */
-  answer(messages: PromptMessage[]): AsyncIterable<string>
+  answer(messages: PromptMessage[], schema?: object): AsyncIterable<string>
   stop(): void
 }
 
@@ -57,12 +58,13 @@ async function loadWebllm(id: string, allowDownload: boolean, report: Report): P
   })
   await mlc.reload(id)
   return {
-    async *answer(messages) {
+    async *answer(messages, schema) {
       const stream = await mlc.chat.completions.create({
         messages,
         stream: true,
-        temperature: TEMPERATURE,
+        temperature: schema ? 0 : TEMPERATURE,
         max_tokens: MAX_TOKENS,
+        ...(schema ? { response_format: { type: 'json_object' as const, schema: JSON.stringify(schema) } } : {}),
         // WebLLM implements this by inserting Qwen's markup, which confuses other models.
         ...(id.startsWith('Qwen') ? { extra_body: { enable_thinking: false } } : {}),
       })
@@ -101,14 +103,17 @@ async function loadWllama(url: string, useGpu: boolean, allowDownload: boolean, 
   })
   let abort = new AbortController()
   return {
-    async *answer(messages) {
+    async *answer(messages, schema) {
       abort = new AbortController()
       try {
         const stream = await wllama.createChatCompletion({
           messages,
           stream: true,
-          temperature: TEMPERATURE,
+          temperature: schema ? 0 : TEMPERATURE,
           max_tokens: MAX_TOKENS,
+          ...(schema
+            ? { response_format: { type: 'json_schema' as const, json_schema: { name: 'answer', schema, strict: true } } }
+            : {}),
           chat_template_kwargs: { enable_thinking: false },
           abortSignal: abort.signal,
         })
@@ -146,7 +151,7 @@ async function handle(request: Request, report: Report) {
   } else {
     let text = ''
     let looping = false
-    for await (const piece of engine!.answer(request.messages)) {
+    for await (const piece of engine!.answer(request.messages, request.schema)) {
       if (looping) continue
       text += piece
       const cut = cutLoop(text)

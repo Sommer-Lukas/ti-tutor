@@ -1,13 +1,15 @@
 <!--
   NewAutomatonDialog.vue — Dialog for creating a new automaton project.
 
-  The user enters a name and picks one of the four automaton types. The new
-  project becomes the current one.
+  The user enters a name and picks one of the four automaton types, or describes
+  the language if that is switched on. The new project becomes the current one.
 -->
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import AppDialog from '@/components/AppDialog.vue'
+import DescribeForm from '@/components/DescribeForm.vue'
+import { aiSettings } from '@/lib/ai/engine'
 import { createProject, setCurrentProject } from '@/lib/automatonStore'
 import { AUTOMATON_TYPES } from '@/lib/automatonTypes'
 import type { AutomatonType } from '@/lib/automatonTypes'
@@ -15,6 +17,8 @@ import type { AutomatonType } from '@/lib/automatonTypes'
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
 
+const mode = ref<'empty' | 'text'>('empty')
+const describeForm = ref<InstanceType<typeof DescribeForm> | null>(null)
 const name = ref('')
 const selectedType = ref<AutomatonType>('DFA')
 const error = ref('')
@@ -22,6 +26,7 @@ const error = ref('')
 watch(
   () => props.open,
   () => {
+    mode.value = 'empty'
     name.value = ''
     selectedType.value = 'DFA'
     error.value = ''
@@ -40,8 +45,24 @@ const handleCreate = () => {
 </script>
 
 <template>
-  <AppDialog :open="open" title="Neuer Automat" @close="emit('update:open', false)">
-    <form id="new-automaton" class="space-y-5" novalidate @submit.prevent="handleCreate">
+  <AppDialog :open="open" title="Neuer Automat" :width="mode === 'text' ? '48rem' : undefined" @close="emit('update:open', false)">
+    <div v-if="aiSettings.create" class="mb-5 flex gap-1 rounded-md bg-muted p-1 text-sm" role="tablist" aria-label="Art">
+      <button
+        v-for="(label, key) in { empty: 'Leer', text: 'Aus Beschreibung' }"
+        :key="key"
+        type="button"
+        role="tab"
+        class="h-8 flex-1 rounded transition-colors"
+        :class="mode === key ? 'bg-card font-medium shadow-sm' : 'text-muted-foreground hover:text-foreground'"
+        :aria-selected="mode === key"
+        @click="mode = key"
+      >
+        {{ label }}
+      </button>
+    </div>
+
+    <DescribeForm v-if="mode === 'text'" ref="describeForm" @created="emit('update:open', false)" />
+    <form v-else id="new-automaton" class="space-y-5" novalidate @submit.prevent="handleCreate">
       <div>
         <label for="automaton-name" class="mb-1.5 block text-sm font-medium">Name</label>
         <input
@@ -78,7 +99,8 @@ const handleCreate = () => {
 
     <template #footer>
       <button type="button" class="btn btn-ghost" @click="emit('update:open', false)">Abbrechen</button>
-      <button type="submit" form="new-automaton" class="btn btn-primary">Erstellen</button>
+      <button v-if="mode === 'empty'" type="submit" form="new-automaton" class="btn btn-primary">Erstellen</button>
+      <button v-else type="button" class="btn btn-primary" :disabled="!describeForm?.canCreate" @click="describeForm?.create()">Auf die Fläche legen</button>
     </template>
   </AppDialog>
 </template>

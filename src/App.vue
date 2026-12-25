@@ -19,6 +19,7 @@ import {
   Check,
   CircleHelp,
   FileText,
+  Lightbulb,
   MessageCircle,
   Play,
   Plus,
@@ -70,6 +71,7 @@ import type { Run } from '@/lib/run'
 import { openFromAddress } from '@/lib/deepLink'
 import { aiSettings, aiState, detectSupport, isReady, support } from '@/lib/ai/engine'
 import type { TestInput } from '@/lib/ai/facts'
+import { checkExercise } from '@/lib/ai/tutor'
 
 // ---------------------------------------------------------------------------
 // UI state
@@ -120,6 +122,14 @@ const toggleChat = () => {
   chatOpen.value = true
 }
 
+const chat = ref<InstanceType<typeof ExplainPanel> | null>(null)
+/** Shows the next hint for the exercise in the chat. */
+const showTip = async () => {
+  if (!showsChat.value) toggleChat()
+  await nextTick()
+  chat.value?.showTutorStep()
+}
+
 const highlightedStates = ref<string[]>([])
 
 const testInputs = computed<TestInput[]>(() =>
@@ -157,13 +167,22 @@ const isExerciseWorking = computed(
 /** True when the editor canvas should be rendered (project exists or exercising). */
 const showEditor = computed(() => hasProjects.value || isExerciseWorking.value)
 
+/** Words outside the exercise's own list that went wrong with an earlier version of the automaton. */
+const foundTests = ref<TestInput[]>([])
+const addFoundTest = (test: TestInput) => {
+  const known = [...(activeExercise.value?.testCases ?? []), ...foundTests.value]
+  if (!known.some((t) => t.input === test.input)) foundTests.value.push(test)
+}
+/** The listed words pass, but another one does not. */
+const hasHiddenError = ref(false)
+
 /**
  * Maps exercise test cases to the same shape expected by `TestPanel`,
  * generating stable synthetic IDs.
  */
 const exerciseTestCasesWithIds = computed(() => {
   if (!activeExercise.value) return []
-  return activeExercise.value.testCases.map((tc, idx) => ({
+  return [...activeExercise.value.testCases, ...foundTests.value].map((tc, idx) => ({
     id: `ex-tc-${idx}`,
     input: tc.input,
     expectedAccepted: tc.expectedAccepted,
@@ -206,6 +225,7 @@ watch(
   },
   () => {
     if (allTestResults.value.length) allTestResults.value = []
+    hasHiddenError.value = false
   },
   { flush: 'sync' },
 )
@@ -214,6 +234,7 @@ watch(
 watch(
   () => activeExerciseId.value,
   async (newId) => {
+    foundTests.value = []
     if (newId) {
       // Loading the exercise also triggers the auto-close watcher below.
       await nextTick()
@@ -407,6 +428,18 @@ const runAllTests = () => {
   const first = failed.find((tc) => tc.expectedAccepted) ?? failed[0]
   if (first) selectedTestCase.value = first.id
 
+  // The listed words are only samples: another word may still go wrong.
+  hasHiddenError.value = false
+  if (isExerciseWorking.value && activeExerciseId.value && !failed.length) {
+    const { test } = checkExercise(activeExerciseId.value, currentProject.value)
+    if (test) {
+      addFoundTest(test)
+      runAllTests()
+      hasHiddenError.value = true
+      return
+    }
+  }
+
   // If every test passes in exercise mode, mark the exercise as completed.
   if (isExerciseWorking.value && activeExerciseId.value) {
     const allPassed = allTestResults.value.every((r) => r.passed)
@@ -581,6 +614,9 @@ const triggerNewProject = () => {
           >
             <FileText />Aufgabe
           </button>
+          <button v-if="isExerciseWorking && aiSettings.enabled" type="button" class="tool" title="Nächster Tipp zu dieser Aufgabe" @click="showTip">
+            <Lightbulb />Tipp
+          </button>
           <button v-if="aiSettings.enabled" type="button" class="tool" :class="{ 'is-on': showsChat }" :aria-pressed="showsChat" @click="toggleChat">
             <MessageCircle />Chat
           </button>
@@ -666,10 +702,12 @@ const triggerNewProject = () => {
           />
           <ExplainPanel
             v-if="chatUsed"
+            ref="chat"
             v-show="showsChat"
             :tests="testInputs"
             :exercise="isExerciseWorking && activeExercise ? activeExercise : undefined"
             @close="chatOpen = false"
+            @found="addFoundTest"
             @highlight="highlightedStates = $event"
             @open-settings="showSettings = true"
           />
@@ -689,6 +727,7 @@ const triggerNewProject = () => {
             <p v-if="testSummary" class="font-medium" :class="testSummary.failed ? 'text-destructive' : 'text-success'" role="status">
               {{ testSummary.passed }} von {{ testSummary.total }} bestanden
             </p>
+            <p v-if="hasHiddenError">Die vorgegebenen Wörter stimmen, aber ein weiteres noch nicht. Es steht jetzt bei den Testfällen.</p>
             <p v-if="blockedReason && (hasValidationErrors || !testSummary)" class="text-muted-foreground">
               {{ blockedReason }}
               <button v-if="hasValidationErrors" type="button" class="font-medium text-foreground underline underline-offset-4" @click="toggleValidationModal">

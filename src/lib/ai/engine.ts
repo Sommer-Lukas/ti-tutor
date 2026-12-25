@@ -70,7 +70,10 @@ const ggufUrl = (key: ModelKey) => `https://huggingface.co/${MODELS[key].gguf}`
 // ---------------------------------------------------------------------------
 
 interface Settings {
+  /** Explanations, chat and tutor. */
   enabled: boolean
+  /** Building automata from a description. */
+  create: boolean
   model: ModelKey
   /** Ids of model files that are completely downloaded. */
   installed: string[]
@@ -83,13 +86,14 @@ interface Settings {
 const STORAGE_KEY = 'ai-settings'
 
 function loadSettings(): Settings {
-  const defaults: Settings = { enabled: true, model: 'standard', installed: [], partial: [], gpuHintClosed: false }
+  const defaults: Settings = { enabled: true, create: false, model: 'standard', installed: [], partial: [], gpuHintClosed: false }
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Partial<Settings>
     const list = (value: unknown) =>
       Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
     return {
       enabled: saved.enabled !== false,
+      create: saved.create === true,
       model: saved.model && Object.keys(MODELS).includes(saved.model) ? saved.model : defaults.model,
       installed: list(saved.installed),
       partial: list(saved.partial),
@@ -297,7 +301,11 @@ export async function removeModel(key: ModelKey) {
  * Answers the last message. `onText` receives the whole answer so far.
  * Returns false if the browser has deleted the model in the meantime.
  */
-export async function ask(messages: PromptMessage[], onText: (text: string) => void): Promise<boolean> {
+export async function ask(
+  messages: PromptMessage[],
+  onText: (text: string) => void,
+  schema?: object,
+): Promise<boolean> {
   const model = fileOf(aiSettings.model)
   const { id } = model
   try {
@@ -312,7 +320,7 @@ export async function ask(messages: PromptMessage[], onText: (text: string) => v
       loadedModel = id
     }
     state.status = 'answering'
-    await send({ type: 'ask', messages }, (reply) => {
+    await send({ type: 'ask', messages, schema }, (reply) => {
       if (reply.type === 'text') onText(reply.text)
     })
     return true

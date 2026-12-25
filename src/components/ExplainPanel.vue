@@ -11,7 +11,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { ArrowUp, Check as CheckIcon, Info, Square, X } from 'lucide-vue-next'
-import { currentProject } from '@/lib/automatonStore'
+import { currentProject, validationResult } from '@/lib/automatonStore'
 import {
   Cancelled,
   aiSettings,
@@ -30,6 +30,7 @@ import { cleanAnswer, splitAnswer } from '@/lib/ai/prompt'
 import type { Message } from '@/lib/ai/prompt'
 import { applyEdit, commonState, findRepairs } from '@/lib/ai/repair'
 import type { Repair } from '@/lib/ai/repair'
+import { checkExercise, guidingQuestion, locate } from '@/lib/ai/tutor'
 import { answerChecked } from '@/lib/ai/verify'
 import type { Check, Draft } from '@/lib/ai/verify'
 import { record, replaceAll } from '@/lib/history'
@@ -37,7 +38,7 @@ import { record, replaceAll } from '@/lib/history'
 const props = defineProps<{
   test?: TestInput
   tests: TestInput[]
-  exercise?: { title: string; description: string }
+  exercise?: { id: string; title: string; description: string }
 }>()
 
 const emit = defineEmits<{
@@ -47,6 +48,8 @@ const emit = defineEmits<{
   openSettings: []
   /** The automaton was changed from here. */
   applied: []
+  /** The tutor named a word the exercise does not list. */
+  found: [test: TestInput]
 }>()
 
 const STARTERS = [
@@ -61,7 +64,7 @@ type Entry =
   | { kind: 'run'; facts: Facts }
   | { kind: 'definition'; texts: string[] }
   | { kind: 'examples'; examples: Examples }
-  | { kind: 'hint'; text: string; repairs: Repair[] }
+  | { kind: 'hint'; text: string; repairs: Repair[]; stateIds?: string[] }
 
 const entries = ref<Entry[]>([])
 const question = ref('')
@@ -143,7 +146,7 @@ const submit = async (text: string) => {
 
   const input = {
     automaton: automaton.value,
-    facts: facts.value,
+    facts: facts.value ?? (tutorStep.value > 1 && !isTutorOutdated() ? tutorFacts.value : null),
     repairs: repairs.value,
     exercise: props.exercise,
     extraFacts,
@@ -216,6 +219,63 @@ const showHint = () => {
   void scrollDown()
 }
 
+// -- Tutor: a question first, then the word, then the place -----------------
+
+const TUTOR_STEPS = ['Tipp', 'Falsches Wort zeigen', 'Stelle zeigen']
+/** How many steps have been shown for the automaton as it was then. */
+const tutorStep = ref(0)
+const tutorFacts = ref<Facts | null>(null)
+const tutorSignature = ref('')
+const isTutorOutdated = () => tutorSignature.value !== signature(currentProject.value)
+const tutorLabel = computed(() => TUTOR_STEPS[isTutorOutdated() ? 0 : tutorStep.value])
+
+const showTutorStep = () => {
+  if (!props.exercise) return
+  const say = (text: string, stateIds?: string[]) => {
+    entries.value.push({ kind: 'hint', text, repairs: [], stateIds })
+    emit('highlight', stateIds ?? [])
+    void scrollDown()
+  }
+  const { id } = props.exercise
+  automaton.value = snapshot()
+  if (isTutorOutdated()) {
+    tutorSignature.value = signature(currentProject.value)
+    tutorStep.value = 0
+    tutorFacts.value = null
+  }
+  if (validationResult.value.errors.length) {
+    return say(`Behebe zuerst diesen Fehler: ${validationResult.value.errors[0]!.message}`)
+  }
+  if (tutorStep.value === 0) {
+    const { test, exact, tried } = checkExercise(id, automaton.value)
+    if (!test) {
+      return say(
+        exact
+          ? 'Dein Automat ist richtig. Er akzeptiert genau die Wörter aus der Aufgabe.'
+          : `Ich habe ${tried} Wörter geprüft und keinen Fehler gefunden.`,
+      )
+    }
+    tutorFacts.value = collectFacts(automaton.value, test)
+    say(guidingQuestion(automaton.value, tutorFacts.value))
+  } else if (tutorStep.value === 1) {
+    const { test, accepted } = tutorFacts.value!
+    emit('found', test)
+    const name = test.input ? `„${test.input}“` : 'Das leere Wort'
+    say(
+      accepted === test.expectedAccepted
+        ? `${name} ist das kürzeste Wort, bei dem etwas schiefgeht: Das Band oder der Kopf stimmt am Ende nicht. Es steht jetzt bei den Testfällen.`
+        : `${name} ist das kürzeste Wort, bei dem etwas schiefgeht: Es wird ${accepted ? 'akzeptiert, gehört aber nicht zur Sprache' : 'abgelehnt, gehört aber zur Sprache'}. Es steht jetzt bei den Testfällen.`,
+    )
+  } else if (tutorStep.value === 2) {
+    const { text, stateIds } = locate(id, automaton.value, tutorFacts.value!)
+    say(text, stateIds)
+  } else {
+    return say('Mehr verrate ich nicht. Ändere etwas an deinem Automaten, dann prüfe ich ihn neu.')
+  }
+  tutorStep.value++
+}
+defineExpose({ showTutorStep })
+
 const labelOf = (id: string) => automaton.value.states.find((s) => s.id === id)?.label ?? id
 
 /** Explains the test for the automaton as it is now. */
@@ -225,6 +285,7 @@ const start = async () => {
   automaton.value = snapshot()
   const { test } = props
   facts.value = test ? collectFacts(automaton.value, test) : null
+  tutorSignature.value = ''
   repairs.value = test && !facts.value?.passed ? findRepairs(automaton.value, test, props.tests) : []
   entries.value = []
   emit('highlight', [])
@@ -268,7 +329,7 @@ const onQuestionKeydown = (e: KeyboardEvent) => {
 watch(() => [props.test, currentProject.value.id], start, { immediate: true })
 // Start explaining as soon as the model has been downloaded.
 watch(isReady, (ready) => {
-  if (ready && !entries.value.some((e) => e.kind === 'question')) void start()
+  if (ready && props.test && !entries.value.some((e) => e.kind === 'question')) void start()
 })
 onUnmounted(() => {
   conversation++
@@ -361,6 +422,14 @@ onUnmounted(() => {
 
         <div v-else-if="entry.kind === 'hint'" class="rounded-md border px-3 py-2.5">
           <p>{{ entry.text }}</p>
+          <button
+            v-if="entry.stateIds?.length"
+            type="button"
+            class="mt-1.5 font-medium underline underline-offset-4"
+            @click="emit('highlight', entry.stateIds)"
+          >
+            Im Automaten zeigen
+          </button>
           <ul v-if="entry.repairs.length" class="mt-2 divide-y">
             <li v-for="repair in entry.repairs" :key="repair.text" class="flex items-center justify-between gap-3 py-2 last:pb-0">
               <span>{{ repair.text }}</span>
@@ -408,8 +477,9 @@ onUnmounted(() => {
       </template>
     </div>
 
-    <footer v-if="isFinite || support !== 'no'" class="shrink-0 border-t px-4 py-3">
+    <footer v-if="isFinite || exercise || support !== 'no'" class="shrink-0 border-t px-4 py-3">
       <div class="flex flex-wrap gap-1.5">
+        <button v-if="exercise && !test && tutorLabel" type="button" class="chip" :disabled="isBusy" @click="showTutorStep">{{ tutorLabel }}</button>
         <button v-if="canSearchChanges" type="button" class="chip" @click="showHint">Gib mir einen Tipp</button>
         <button v-if="isFinite" type="button" class="chip" @click="showExamples">Beispielwörter</button>
         <button v-if="isReady && entries.some((e) => e.kind === 'answer')" type="button" class="chip" :disabled="isBusy" @click="submit('Erkläre es einfacher')">Erkläre es einfacher</button>
