@@ -20,7 +20,6 @@ const isResting = computed(() => position.value >= last.value)
 const verdict = computed(() => {
   if (!isAtEnd.value) return null
   if (props.run.accepted) return { ok: true, text: tr('Akzeptiert', 'Accepted') }
-  if (props.run.isOneOfSeveralPaths) return { ok: false, text: tr('Abgelehnt, denn kein Weg akzeptiert. Du siehst einen davon.', 'Rejected, because no path accepts. You see one of them.') }
   if (!props.run.blocked) return { ok: false, text: tr('Abgelehnt', 'Rejected') }
   const end = props.run.frames[last.value]!
   const symbol = props.run.type === 'TM' ? tapeSymbol(end.tape?.[end.headPosition ?? 0] ?? '□') : end.remainingInput.charAt(0)

@@ -96,8 +96,7 @@ function reasonOf(a: Automaton, result: SimulationResult, test: TestInput, trace
   if (a.type === 'PDA') {
     const stack = [...(last.stack ?? [])].reverse().join('') || tr('leer', 'empty')
     const rest = last.remainingInput || tr('nichts', 'nothing')
-    const paths = result.isOneOfSeveralPaths ? tr('Alle möglichen Wege wurden geprüft, keiner akzeptiert. Einer davon: ', 'All possible paths were checked and none accepts. One of them: ') : ''
-    return tr(`${paths}Der Automat endet in ${end.label} (${endsInFinal ? 'Endzustand' : 'kein Endzustand'}). Noch nicht gelesen: ${rest}. Keller von oben nach unten: ${stack}. ${finalsText}`, `${paths}The automaton ends in ${end.label} (${endsInFinal ? 'a final state' : 'not a final state'}). Not read yet: ${rest}. Stack from top to bottom: ${stack}. ${finalsText}`)
+    return tr(`Der Automat endet in ${end.label} (${endsInFinal ? 'Endzustand' : 'kein Endzustand'}). Noch nicht gelesen: ${rest}. Keller von oben nach unten: ${stack}. ${finalsText}`, `The automaton ends in ${end.label} (${endsInFinal ? 'a final state' : 'not a final state'}). Not read yet: ${rest}. Stack from top to bottom: ${stack}. ${finalsText}`)
   }
 
   const tape = showBlank((result.finalTape ?? last.tape ?? []).join('')).replace(/^#+|#+$/g, '')

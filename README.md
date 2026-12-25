@@ -13,7 +13,6 @@ Deployed on Azure Static Web Apps: https://www.stateflow.top
 - Batch test runner with expected accept/reject, plus TM output and head position checks
 - Rule-based validator for structural mistakes and unreachable states
 - Tidy up: one click arranges the states with few crossings
-- PDA simulation follows all paths, so nondeterministic PDAs work too
 - Editor, exercises and AI in German and English
 - Works offline after the first visit and can be installed as an app
 - Local persistence in browser storage

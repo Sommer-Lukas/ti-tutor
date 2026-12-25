@@ -63,8 +63,6 @@ export interface SimulationResult {
   /** True when simulation failed because a required transition was missing. */
   isStuckDueToMissingTransition?: boolean
   finalStack?: string[]
-  /** PDA only: rejected although there was a choice; the steps show one of several paths. */
-  isOneOfSeveralPaths?: boolean
   finalTape?: string[]
   finalOutput?: string
 }
@@ -78,10 +76,6 @@ export interface SimulationOptions {
 // ---------------------------------------------------------------------------
 // Simulator
 // ---------------------------------------------------------------------------
-
-/** Limits for the search through the configurations of a PDA. */
-const MAX_CONFIGURATIONS = 20000
-const MAX_STACK = 300
 
 export class AutomatonSimulator {
   /** Initial stack symbol for PDA simulations (default '$'). */
@@ -140,7 +134,7 @@ export class AutomatonSimulator {
 
     // PDA Simulation
     if (this.type === 'PDA') {
-      return this.simulatePDA(input, startStates[0]!)
+      return this.simulatePDA(input, startStates[0]!, steps)
     }
 
     // TM Simulation
@@ -386,74 +380,13 @@ export class AutomatonSimulator {
   // -------------------------------------------------------------------------
 
   /**
-   * A pushdown automaton may have a choice between several transitions. It
-   * accepts a word if any path does, so the search goes on where the first one
-   * fails, and the result shows the path that led to success.
-   */
-  private simulatePDA(input: string, startState: State): SimulationResult {
-    const first = this.followPDA(input, startState)
-    if (first.accepted) return first
-    const { path, hasChoice } = this.searchPDA(input, startState)
-    if (path) return this.followPDA(input, startState, path)
-    return hasChoice ? { ...first, isOneOfSeveralPaths: true } : first
-  }
-
-  /** Transitions possible in a configuration, those reading a symbol first. */
-  private pdaMoves(stateId: string, symbol: string, stackTop: string): Transition[] {
-    const moves = this.transitions.filter(
-      (t) => t.from === stateId && (t.pdaStackTop ?? '') === stackTop && (!t.pdaInput || t.pdaInput === symbol),
-    )
-    return [...moves.filter((t) => t.pdaInput), ...moves.filter((t) => !t.pdaInput)]
-  }
-
-  /** Looks for the shortest accepting path through all configurations. */
-  private searchPDA(input: string, startState: State): { path: Transition[] | null; hasChoice: boolean } {
-    interface Configuration {
-      state: string
-      read: number
-      stack: string
-      via?: Transition
-      before?: Configuration
-    }
-    const finals = new Set(this.states.filter((s) => s.isFinal).map((s) => s.id))
-    // Every symbol is one character, except perhaps a longer start symbol.
-    const start: Configuration = { state: startState.id, read: 0, stack: JSON.stringify([this.pdaStartStackSymbol]) }
-    const queue = [start]
-    const seen = new Set([`${start.state} 0 ${start.stack}`])
-    let hasChoice = false
-    for (const current of queue) {
-      const stack = JSON.parse(current.stack) as string[]
-      if (current.read === input.length && (finals.has(current.state) || !stack.length)) {
-        const path: Transition[] = []
-        for (let c: Configuration | undefined = current; c?.via; c = c.before) path.unshift(c.via)
-        return { path, hasChoice }
-      }
-      const moves = this.pdaMoves(current.state, input.charAt(current.read), stack[stack.length - 1] ?? '')
-      if (moves.length > 1) hasChoice = true
-      for (const t of moves) {
-        const next = [...(t.pdaStackTop ? stack.slice(0, -1) : stack), ...(t.pdaStackPush ?? '')]
-        const read = current.read + (t.pdaInput ? 1 : 0)
-        const configuration = { state: t.to, read, stack: JSON.stringify(next), via: t, before: current }
-        const key = `${t.to} ${read} ${configuration.stack}`
-        // ε-transitions can go on forever and pile up symbols.
-        if (seen.has(key) || seen.size >= MAX_CONFIGURATIONS || next.length > MAX_STACK) continue
-        seen.add(key)
-        queue.push(configuration)
-      }
-    }
-    return { path: null, hasChoice }
-  }
-
-  /**
-   * Runs along one path: the given one, or else the first possible transition
-   * in every step.
+   * Pushdown automaton simulation with stack management.
    *
    * Acceptance modes (both are recognised):
    *  1. **By final state** — input consumed AND machine is in a final state.
    *  2. **By empty stack** — input consumed AND the stack is empty.
    */
-  private followPDA(input: string, startState: State, path?: Transition[]): SimulationResult {
-    const steps: SimulationStep[] = []
+  private simulatePDA(input: string, startState: State, steps: SimulationStep[]): SimulationResult {
     let currentState = startState
     let remainingInput = input
     let consumedInput = ''
@@ -473,7 +406,7 @@ export class AutomatonSimulator {
     let stepCounter = 0
 
     // Process input (with possible ε-moves)
-    while (path ? stepCounter < path.length : remainingInput.length > 0 || this.hasPDAEpsilonMoves(currentState.id, stack)) {
+    while (remainingInput.length > 0 || this.hasPDAEpsilonMoves(currentState.id, stack)) {
       stepCounter++
 
       // Safety: Prevent infinite loops (max 1000 steps)
@@ -491,7 +424,13 @@ export class AutomatonSimulator {
       const currentSymbol = remainingInput.length > 0 ? remainingInput[0]! : ''
       const stackTop = stack.length > 0 ? stack[stack.length - 1]! : ''
 
-      const transition = path ? path[stepCounter - 1] : this.pdaMoves(currentState.id, currentSymbol, stackTop)[0]
+      // Find applicable transitions (prioritize input over ε)
+      let transition = this.findPDATransition(currentState.id, currentSymbol, stackTop)
+
+      // If no input transition, try ε-move
+      if (!transition) {
+        transition = this.findPDATransition(currentState.id, '', stackTop)
+      }
 
       // STUCK: No transition possible
       if (!transition) {
@@ -553,7 +492,7 @@ export class AutomatonSimulator {
         remainingInput = remainingInput.slice(1)
       }
 
-      const nextState = this.states.find((s) => s.id === transition.to)
+      const nextState = this.states.find((s) => s.id === transition!.to)
       if (!nextState) {
         return {
           input,
@@ -980,6 +919,26 @@ export class AutomatonSimulator {
       const tSymbol = this.normalizeBLANK(t.symbol)
 
       return tSymbol === normalizedReadSymbol
+    })
+  }
+
+  /** Finds the PDA transition for the given state, input symbol, and stack top. */
+  private findPDATransition(
+    stateId: string,
+    input: string,
+    stackTop: string,
+  ): Transition | undefined {
+    // Normalize empty string to epsilon for comparison
+    const normalizedInput = input === '' ? '' : input
+    const normalizedStackTop = stackTop === '' ? '' : stackTop
+
+    return this.transitions.find((t) => {
+      if (t.from !== stateId) return false
+
+      const tInput = t.pdaInput === undefined ? '' : t.pdaInput
+      const tStackTop = t.pdaStackTop === undefined ? '' : t.pdaStackTop
+
+      return tInput === normalizedInput && tStackTop === normalizedStackTop
     })
   }
 
